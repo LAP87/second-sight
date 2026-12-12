@@ -7,7 +7,7 @@ Clean-room SD card operating system builder for the **DJI Goggles 3** (retail fi
 > **Disclaimer & Risk Notice**
 > - This is an independent, non-commercial research and interoperability tool — **not affiliated with, endorsed by, or supported by DJI**.
 > - **Use on your own hardware only, entirely at your own risk.** This software is provided **as-is, without warranty of any kind** (see [LICENSE](LICENSE)). Modifying your goggles may void your warranty or violate manufacturer terms of service.
-> - **Do not update past `01.00.1500` (build `35808`).** Newer DJI firmware updates (such as `01.00.1601+`) may block ADB access and are unsupported; all commands fail-closed on any build other than `35808`.
+> - **Do not update past `01.00.1500` (build `35808`).** Newer DJI firmware updates (`01.00.1600` and future releases) are unsupported, and future updates may block ADB access; all commands fail-closed on any build other than `35808`.
 > - Second Sight does **not** bypass Secure Boot, firmware signing, flight-safety checks, NFZ restrictions, or RF regulatory limits.
 > - **Experimental status:** Bench-tested on **Windows** against retail build `35808`. Linux passive USB probing is implemented (community testing welcome); macOS falls back to running Toolya directly. Always keep battery >= 25% and any aircraft powered off during setup and capture reboots.
 
