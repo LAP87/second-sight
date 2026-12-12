@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+work/
+extracted/
+out/
+*.img
+*.bin
+*.dtb
+*.cpio
+*.cpio.gz
+*.so
+*.o
+*.exe

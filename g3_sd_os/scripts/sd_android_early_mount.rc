@@ -1,0 +1,2 @@
+# DJI init reads this file before the selected Android init RC.
+# The SD bootstrap already mounts the root, data, cache, and blackbox.

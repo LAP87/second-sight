@@ -1,0 +1,110 @@
+# Second Sight
+
+Clean-room SD card operating system builder for the **DJI Goggles 3** (retail firmware **01.00.1500**, build **35808**).
+
+**Zero proprietary DJI binaries, firmware, or configuration files are distributed in this repository.** Every proprietary file is extracted directly from your own goggles and transformed locally on your machine using declarative Linux 5.4.123-rt59 cold-state rules and original ARM64 assembly/C helpers.
+
+## What this builds
+
+A self-contained base SD card OS that boots via `kexec` automatically whenever your provisioned SD card is inserted (press/hold the **Back** button during boot to cancel and stay on stock), or optionally from the **Natartos More menu**, leaving internal eMMC untouched and disabled in the incoming device tree:
+- Stock build 35808 UI, Real View, and normal service graph (with `dji_upgrade`, `dji_sec`, and `dji_amt` excluded).
+- Dedicated `G3ROOT` (ext4), `G3VENDOR` (ext4), and shared `G3VIDEO` (exFAT) DVR storage.
+- Unauthenticated root ADB (`G3SDADB`) over USB for your own mods and development.
+- Clean read-only ext4 root remount on shutdown/reboot, VISUB/MCTF camera power sequencing, and internal eMMC write guards.
+
+## Prerequisites
+
+1. **DJI Goggles 3 on retail build `35808` (`01.00.1500`)** — all commands fail-closed on any other firmware build.
+2. **[Toolya](https://github.com/grom-labs/toolya)** (for session root ADB and SELinux permissive on stock during initial setup).
+3. **Python 3.12+**, **`adb`**, and **Zig 0.15.2+** (used to cross-compile the small static AArch64 C helpers, ARM64 kernel shims, and boot proxy — no Linux VM or WSL needed).
+4. A **microSD card (>= 8 GiB)** — can be partitioned & formatted directly inside the goggles via `second-sight format-sd --yes` (`NATARTOS` 64 MiB FAT32, `G3ROOT` ext4, `G3VIDEO` exFAT, `G3VENDOR` 512 MiB ext4 with stock vendor UUID).
+5. *(Optional)* **[Natartos](https://github.com/grom-labs/natartos)** if you also want the goggles **More menu** launcher (`mod_sd_boot.so`) in addition to or instead of card-present auto-boot.
+
+## Install
+
+```sh
+pip install -e .
+```
+
+## Workflow
+
+### 0. (Optional) Start the ADB watcher in a separate terminal
+
+Because stock ADB does not survive reboots, run the passive USB watcher in another terminal while working:
+
+```sh
+second-sight watch-adb --toolya /path/to/toolya
+```
+
+It ignores SD OS boots (`G3SDADB`) and runs `toolya adb --yes --no-telemetry` automatically whenever stock goggles reappear without ADB.
+
+### 1. Extract stock inputs from your goggles (read-only)
+
+With root ADB + SELinux permissive (`toolya selinux permissive --yes`) active on stock build 35808:
+
+```sh
+second-sight extract --out work/extracted
+```
+
+### 2. Capture the 576 KiB pre-free `.init` section (one-shot reboot)
+
+> **Important:** Disconnect / power off any aircraft first, and ensure battery is at least 25%.
+
+```sh
+second-sight capture-init --out work/extracted --toolya /path/to/toolya --zig /path/to/zig
+```
+
+This stages a self-cleaning hardlink pad in `/data/remote_cache` (delaying `free_initmem()` to ~27s), ensures `dji.system_service=1` is set in `/vendor/build.prop`, and temporarily installs a clean-room Zig-compiled one-shot capture helper (read-only on `/dev/mem`, zero kernel memory writes, SELinux stays Enforcing) via a verified passthrough `/vendor/lib64/gps.default.so` proxy (always backing up and verifying the factory library at `/vendor/lib64/gps.default.stock.so` first). On reboot, the helper dumps physical `0xEE0000..0xF6FFFF` (576 KiB) to `/blackbox/g3_initcap.bin`, wakes the USB gadget (`otg_state=1`), and the host pulls and SHA-256 verifies `.init.text`, deletes the temporary `/blackbox` files, and restores `/vendor` byte-exact (`ro`). It never modifies `/system`.
+
+If interrupted mid-capture, restore all `/vendor` files byte-exact at any time with:
+
+```sh
+second-sight capture-init --restore-only work/extracted/capture_restore.json
+```
+
+### 3. Partition & format a blank SD card (or detect an existing one)
+
+With a blank microSD card inserted in the goggles (strictly targets the external SD controller, never touches internal eMMC):
+
+```sh
+second-sight format-sd --yes
+```
+
+Or inspect an already-partitioned card to print its `G3ROOT` UUID:
+
+```sh
+second-sight detect-sd
+```
+
+### 4. Build the SD OS bundle (100% offline)
+
+```sh
+second-sight build \
+  --extracted work/extracted \
+  --root-uuid <YOUR-G3ROOT-UUID> \
+  --out work/sd-os-bundle \
+  --zig /path/to/zig
+```
+
+*(Pass `--natartos /path/to/natartos` as well if you want to build the optional Natartos More-menu launcher.)*
+
+### 5. Provision the SD card and install card-present auto-boot
+
+```sh
+second-sight provision-sd work/sd-os-bundle --zig /path/to/zig
+second-sight install-autoboot work/sd-os-bundle --zig /path/to/zig
+```
+
+**Everyday use (no laptop / no ADB required):**
+- **SD card inserted** → goggles automatically boot into the SD OS after a ~3s grace window.
+- **Press or hold the Back button** during power-on or the grace window → cancels auto-boot and stays on 100% stock Enforcing.
+- **SD card removed** → stays on 100% stock Enforcing.
+- **Remove completely at any time:** `second-sight uninstall-autoboot` (restores factory `/vendor/lib64/gps.default.so` byte-exact).
+
+*(Optional Natartos menu launcher instead of auto-boot: `second-sight install-launcher work/sd-os-bundle/natartos-launcher`, then select **Arm SD OS boot → Boot SD OS** in the Natartos More menu.)*
+
+## Safety boundaries
+
+- Never modifies `/system`, boot partitions, modem firmware, or `brload`/`fastboot`.
+- The incoming SD OS disables internal eMMC (`dwmmc0@f9300000`) in the device tree and clears the eMMC tuning-save callback in the kernel.
+- All stock inputs, instruction witnesses, and staged payloads are SHA-256 verified fail-closed.
