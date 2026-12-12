@@ -105,7 +105,9 @@ def _cmd_build(args: argparse.Namespace) -> int:
         args.alpine_initramfs.resolve() if args.alpine_initramfs else None,
         cache_dir,
         card_rc_sha256=args.card_rc_sha256,
+        splash=args.splash,
     )
+    print(f"    Splash:        {initramfs_rep['splash_source']} ({initramfs_rep['splash_sha256'][:16]}...)")
     print(f"    Initramfs:     {initramfs_rep['rootfs_sha256']} ({initramfs_rep['rootfs_bytes']:,} bytes)")
 
     output.mkdir(parents=True)
@@ -266,6 +268,11 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--zig", type=Path, help="Path to Zig 0.15.2+ executable")
     b.add_argument("--alpine-initramfs", type=Path, help="Local Alpine AArch64 initramfs-virt (downloaded if omitted)")
     b.add_argument("--cache-dir", type=Path, help="Cache directory for upstream Alpine download")
+    b.add_argument(
+        "--splash",
+        default="default",
+        help="SD OS boot splash: 'default' (Second Sight logo), 'stock' (extracted /logo), or path to custom PNG/JPG/raw BGRA",
+    )
     b.add_argument("--natartos", type=Path, help="Path to Natartos checkout (also builds Natartos launcher package)")
     b.add_argument("--launcher-out", type=Path, help="Output directory for Natartos launcher package")
     b.set_defaults(func=_cmd_build)

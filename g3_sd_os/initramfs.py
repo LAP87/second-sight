@@ -14,13 +14,13 @@ from .constants import (
     STOCK_CONFIG_FILES,
     STOCK_INIT_BIN_SHA256,
     STOCK_IRIS_FIRMWARE_SHA256,
-    STOCK_LOGO_SHA256,
     STOCK_MODULE_OPTIONS,
     STOCK_MODULES,
     STOCK_ROOT_FILES,
     STOCK_SYSTEM_INIT_FILES,
     STOCK_VENDOR_UUID,
 )
+from .splash import load_splash_logo
 from .zig_tools import compile_static_aarch64
 
 
@@ -473,6 +473,7 @@ def build_initramfs(
     cache_dir: Path,
     *,
     card_rc_sha256: str | None = None,
+    splash: str | Path | None = None,
 ) -> tuple[bytes, dict[str, bytes], dict]:
     """Assemble rootfs.cpio.gz and generated SD config files from the user's extracted stock files."""
     busybox, musl = load_alpine_busybox(alpine_initramfs, cache_dir)
@@ -594,10 +595,8 @@ def build_initramfs(
     ).encode("ascii")
     script = _replace_once(script, before_unmount, setup + before_unmount)
 
-    # Early display assets from the user's own goggles (/logo + /vendor/firmware/iris/*)
-    logo = _read_verified(extracted_dir / "logo", STOCK_LOGO_SHA256)
-    if len(logo) != 1920 * 1080 * 4:
-        raise ValueError("Unexpected /logo size (expected 1920x1080x4)")
+    # Early display assets (/logo splash + user's extracted /vendor/firmware/iris/*)
+    logo, splash_source = load_splash_logo(splash, extracted_dir)
     iris_files = {
         name: _read_verified(extracted_dir / "iris_firmware" / name, digest)
         for name, digest in STOCK_IRIS_FIRMWARE_SHA256.items()
@@ -648,6 +647,8 @@ def build_initramfs(
         "early_mount_rc_sha256": early_hash,
         "mount_helper_sha256": sha256(sd_mount).hexdigest(),
         "dvr_storage_sha256": sha256(dvr_storage).hexdigest(),
+        "splash_source": splash_source,
+        "splash_sha256": sha256(logo).hexdigest(),
         "module_count": len(selected_modules),
     }
     return archive, configs, meta

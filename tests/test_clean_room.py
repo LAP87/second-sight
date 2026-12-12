@@ -54,6 +54,15 @@ class CleanRoomTests(unittest.TestCase):
             for match in UUID_RE.findall(text):
                 self.assertIn(match.lower(), ALLOWED_UUIDS, f"Unexpected hardcoded UUID {match!r} in {path}")
 
+    def test_default_splash_decodes_cleanly(self) -> None:
+        from g3_sd_os.splash import SPLASH_BYTES, load_splash_logo
+
+        blob, label = load_splash_logo("default", REPO)
+        self.assertEqual(label, "second-sight-default")
+        self.assertEqual(len(blob), SPLASH_BYTES)
+        self.assertEqual(blob[:4], b"\x00\x00\x00\xff")  # pure black top-left corner
+        self.assertIn(b"\xff\xff\xff\xff", blob)  # white logo pixels present
+
 
 if __name__ == "__main__":
     unittest.main()

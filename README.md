@@ -86,7 +86,7 @@ second-sight build \
   --zig /path/to/zig
 ```
 
-*(Pass `--natartos /path/to/natartos` as well if you want to build the optional Natartos More-menu launcher.)*
+*(Pass `--splash stock` to keep the stock boot splash or `--splash /path/to/image.png` for a custom 1920×1080 boot splash; pass `--natartos /path/to/natartos` as well if you want to build the optional Natartos More-menu launcher.)*
 
 ### 5. Provision the SD card and install card-present auto-boot
 

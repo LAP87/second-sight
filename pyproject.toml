@@ -23,6 +23,7 @@ include = ["g3_sd_os*"]
 [tool.setuptools.package-data]
 g3_sd_os = [
     "cold_state_rules.json",
+    "assets/*.png",
     "asm/*.S",
     "c/*.c",
     "c/natartos_sd_boot/*.c",
