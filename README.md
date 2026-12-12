@@ -6,7 +6,7 @@ Clean-room SD card operating system builder for the **DJI Goggles 3** (retail fi
 
 ## What this builds
 
-A self-contained base SD card OS that boots via `kexec` automatically whenever your provisioned SD card is inserted (press/hold the **Back** button during boot to cancel and stay on stock), or optionally from the **Natartos More menu**, leaving internal eMMC untouched and disabled in the incoming device tree:
+A self-contained base SD card OS that boots via `kexec` automatically whenever your provisioned SD card is inserted (tap or hold the **Back** button once the stock wallpaper appears to cancel and stay on stock), or optionally from the **Natartos More menu**, leaving internal eMMC untouched and disabled in the incoming device tree:
 - Stock build 35808 UI, Real View, and normal service graph (with `dji_upgrade`, `dji_sec`, and `dji_amt` excluded).
 - Dedicated `G3ROOT` (ext4), `G3VENDOR` (ext4), and shared `G3VIDEO` (exFAT) DVR storage.
 - Unauthenticated root ADB (`G3SDADB`) over USB for your own mods and development.
@@ -97,7 +97,7 @@ second-sight install-autoboot work/sd-os-bundle --zig /path/to/zig
 
 **Everyday use (no laptop / no ADB required):**
 - **SD card inserted** → goggles automatically boot into the SD OS after a ~3s grace window.
-- **Press or hold the Back button** during power-on or the grace window → cancels auto-boot and stays on 100% stock Enforcing.
+- **Press or hold the Back button once the stock wallpaper appears** (during the ~3s grace window before the screen goes dark for `kexec`; holding only during the early splash screen is too early) → cancels auto-boot and stays on 100% stock Enforcing.
 - **SD card removed** → stays on 100% stock Enforcing.
 - **Remove completely at any time:** `second-sight uninstall-autoboot` (restores factory `/vendor/lib64/gps.default.so` byte-exact).
 
