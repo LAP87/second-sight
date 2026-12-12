@@ -4,6 +4,13 @@ Clean-room SD card operating system builder for the **DJI Goggles 3** (retail fi
 
 **Zero proprietary DJI binaries, firmware, or configuration files are distributed in this repository.** Every proprietary file is extracted directly from your own goggles and transformed locally on your machine using declarative Linux 5.4.123-rt59 cold-state rules and original ARM64 assembly/C helpers.
 
+> **Disclaimer & Risk Notice**
+> - This is an independent, non-commercial research and interoperability tool — **not affiliated with, endorsed by, or supported by DJI**.
+> - **Use on your own hardware only, entirely at your own risk.** This software is provided **as-is, without warranty of any kind** (see [LICENSE](LICENSE)). Modifying your goggles may void your warranty or violate manufacturer terms of service.
+> - **Do not update past `01.00.1500` (build `35808`).** Newer DJI firmware updates (such as `01.00.1601+`) may block ADB access and are unsupported; all commands fail-closed on any build other than `35808`.
+> - Second Sight does **not** bypass Secure Boot, firmware signing, flight-safety checks, NFZ restrictions, or RF regulatory limits.
+> - **Experimental status:** Bench-tested on **Windows** against retail build `35808`. Linux passive USB probing is implemented (community testing welcome); macOS falls back to running Toolya directly. Always keep battery >= 25% and any aircraft powered off during setup and capture reboots.
+
 ## What this builds
 
 A self-contained base SD card OS that boots via `kexec` automatically whenever your provisioned SD card is inserted (tap or hold the **Back** button once the stock wallpaper appears to cancel and stay on stock), or optionally from the **Natartos More menu**, leaving internal eMMC untouched and disabled in the incoming device tree:
