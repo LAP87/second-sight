@@ -18,7 +18,12 @@ case "${1-}:$#" in
 esac
 
 [ "$(id -u)" = 0 ] || fail 'Run from the existing root ADB session.'
-[ "$(getprop ro.build.version.incremental)" = 35808 ] || fail 'Expected retail build 35808.'
+stock_build=$(getprop ro.build.version.incremental)
+case "$stock_build" in
+    35808) expected_mic_sha256=628d5f0b2ac7ce2d385710e416388b992073c90b92a7b63525c78714c356d2e2 ;;
+    38460) expected_mic_sha256=7eee4cbe08739908418ac6c72553ad393c37764e558d8bf2435665b14dbce7ec ;;
+    *) fail "Expected retail build 35808 or 38460, got ${stock_build:-unknown}." ;;
+esac
 
 # The external card's mmcblk number can change. Match devices by the SD
 # controller and mounts by major:minor, including mounts made via aliases.
@@ -317,7 +322,7 @@ prepare_mic() {
     mic_is_idle && return 0
     mic_module=$(sha256sum /system/lib/modules/spi-slave-nrf52810-rx.ko) ||
         fail 'The stock wireless microphone driver is unavailable.'
-    [ "${mic_module%% *}" = 628d5f0b2ac7ce2d385710e416388b992073c90b92a7b63525c78714c356d2e2 ] ||
+    [ "${mic_module%% *}" = "$expected_mic_sha256" ] ||
         fail 'The stock wireless microphone driver does not match the verified build.'
     has_init_actions /init.rc dji.gfsk_agent_service dji_gfsk_agent ||
         fail 'Could not confirm the stock wireless microphone lifecycle actions.'

@@ -58,8 +58,6 @@ from .constants import (
     INIT_TEXT_SIZE,
     NATARTOS_GPS_PROXY_SHA256,
     STOCK_GPS_HAL_SHA256,
-    STOCK_INIT_TEXT_SHA256,
-    STOCK_VENDOR_BUILD_PROP_SHA256,
 )
 from .extract import adb_checked, adb_cmd, adb_shell_text, verify_stock_session
 from .zig_tools import compile_gps_proxy_aarch64, compile_static_aarch64
@@ -294,6 +292,7 @@ def capture_init_region(
     toolya_exe = find_toolya(toolya)
     base = adb_cmd(adb, serial)
     session = verify_stock_session(base, require_permissive=False)
+    profile = session["profile"]
     pre_boot_id = session["boot_id"]
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -310,13 +309,15 @@ def capture_init_region(
     stock_bp = adb_checked(base, "exec-out", "cat /vendor/build.prop", timeout=15)
     bp_sha = sha256(stock_bp).hexdigest()
     existing_lines = {line.strip() for line in stock_bp.decode("utf-8", errors="replace").splitlines()}
-    if bp_sha != STOCK_VENDOR_BUILD_PROP_SHA256:
+    expected_bp = profile.stock_vendor_build_prop_sha256
+    if bp_sha != expected_bp:
         stripped = b"\n".join(
             line for line in stock_bp.splitlines() if line.strip() != b"dji.system_service=1"
         ) + b"\n"
-        if sha256(stripped).hexdigest() != STOCK_VENDOR_BUILD_PROP_SHA256:
+        if sha256(stripped).hexdigest() != expected_bp:
             raise RuntimeError(
-                f"/vendor/build.prop does not match stock build 35808 (got {bp_sha}, expected {STOCK_VENDOR_BUILD_PROP_SHA256}). "
+                f"/vendor/build.prop does not match stock build {profile.build_incremental} "
+                f"(got {bp_sha}, expected {expected_bp}). "
                 "Restore stock /vendor/build.prop before running capture-init."
             )
 
@@ -552,21 +553,22 @@ def capture_init_region(
     init_path.write_bytes(payload)
     meta = {
         "captured_utc": datetime.now(timezone.utc).isoformat(),
+        "build": profile.build_incremental,
         "mode": mode,
         "boot_id": new_boot_id,
         "pad_links": created_links,
         "bytes": len(payload),
         "sha256": sha256(payload).hexdigest(),
         "init_text_sha256": init_text_sha,
-        "init_text_verified": init_text_sha == STOCK_INIT_TEXT_SHA256,
+        "init_text_verified": init_text_sha == profile.init_text_sha256,
         "worker_log": cap_log.splitlines(),
         "dmesg_witnesses": dmesg_witnesses,
     }
     (output_dir / "kernel_init_manifest.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
-    if init_text_sha != STOCK_INIT_TEXT_SHA256:
+    if init_text_sha != profile.init_text_sha256:
         raise RuntimeError(
-            f"Captured .init.text SHA-256 mismatch ({init_text_sha} != {STOCK_INIT_TEXT_SHA256}). "
+            f"Captured .init.text SHA-256 mismatch ({init_text_sha} != {profile.init_text_sha256}). "
             f"Worker log: {cap_log}; dmesg: {dmesg_witnesses}. "
             "Try increasing --links-per-dir so free_initmem() is delayed longer."
         )

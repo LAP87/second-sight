@@ -66,7 +66,11 @@ static int clone_view(const char *source, const char *target, unsigned int flags
     return attach_mount(fd, target);
 }
 
-static const char media_subtree[] = ".g3-android-35808/data/media";
+#ifndef G3_SUBTREE
+#define G3_SUBTREE ".g3-android-35808"
+#endif
+
+static const char media_subtree[] = G3_SUBTREE "/data/media";
 
 static int attach_media_view(int fd, const char *target)
 {

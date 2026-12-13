@@ -39,7 +39,9 @@
 #define KMSG_PATH "/dev/kmsg"
 #define EVENT0_PATH "/dev/input/event0"
 #define SD_HOST_PATH "/sys/bus/platform/devices/f9304000.dwsd0/mmc_host"
+#ifndef EXPECTED_RELEASE
 #define EXPECTED_RELEASE "5.4.123-rt59-g9f5c230d0af7-ab35808"
+#endif
 
 #ifndef KEY_BACK
 #define KEY_BACK 158

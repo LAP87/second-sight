@@ -27,7 +27,7 @@ class CleanRoomTests(unittest.TestCase):
     def test_cold_state_rules_are_purely_symbolic(self) -> None:
         doc = json.loads(RULES.read_text(encoding="utf-8"))
         self.assertEqual(doc["rule_count"], len(doc["rules"]))
-        allowed_ops = {"zero", "self_list", "sym_ptr", "fill", "u8", "u32", "u64"}
+        allowed_ops = {"zero", "self_list", "sym_ptr", "rodata_str", "fill", "u8", "u32", "u64"}
         for rule in doc["rules"]:
             self.assertIn(rule["op"], allowed_ops)
             self.assertIsInstance(rule["symbol"], str)

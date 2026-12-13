@@ -1,4 +1,4 @@
-"""Pure-Python Flattened Device Tree (FDT) parser, validator, and patcher for build 35808."""
+"""Pure-Python Flattened Device Tree (FDT) parser, validator, and patcher."""
 
 from __future__ import annotations
 
@@ -6,13 +6,14 @@ from hashlib import sha256
 from struct import pack, unpack_from
 
 from .constants import (
+    BuildProfile,
     DT_CAMERA,
     DT_EMMC,
     DT_SD,
     DT_VISUB,
+    PROFILE_35808,
     RAMOOPS_ADDRESS,
     RAMOOPS_SIZE,
-    STOCK_FDT_SHA256,
 )
 
 
@@ -101,11 +102,28 @@ def _encode_tree(root: dict) -> tuple[bytes, bytes]:
     return bytes(body), bytes(strings)
 
 
-def build_sd_dtb(stock_fdt: bytes, bootargs: str) -> tuple[bytes, dict]:
-    """Validate build 35808 stock FDT, set /chosen/bootargs, and disable internal eMMC."""
+def normalized_fdt_sha256(blob: bytes) -> str:
+    """Hash all FDT nodes and properties outside /chosen (slot-independent A/B verification)."""
+    nodes = parse_fdt(blob)
+    hasher = sha256()
+    for path in sorted(nodes):
+        if path == "/chosen":
+            continue
+        hasher.update(path.encode("ascii") + b"\0")
+        for key, value in sorted(nodes[path]["props"].items()):
+            hasher.update(key.encode("ascii") + b"=" + value + b"\0")
+    return hasher.hexdigest()
+
+
+def build_sd_dtb(stock_fdt: bytes, bootargs: str, profile: BuildProfile = PROFILE_35808) -> tuple[bytes, dict]:
+    """Validate retail stock FDT, set /chosen/bootargs, and disable internal eMMC."""
     src_sha = sha256(stock_fdt).hexdigest()
-    if src_sha != STOCK_FDT_SHA256:
-        raise ValueError(f"Stock FDT SHA-256 mismatch: got {src_sha}, expected {STOCK_FDT_SHA256}")
+    norm_sha = normalized_fdt_sha256(stock_fdt)
+    if norm_sha != profile.stock_fdt_normalized_sha256:
+        raise ValueError(
+            f"Stock FDT normalized SHA-256 mismatch for build {profile.build_incremental}: "
+            f"got {norm_sha}, expected {profile.stock_fdt_normalized_sha256}"
+        )
 
     original = parse_fdt(stock_fdt)
     if len(original) != 1220:
@@ -209,6 +227,7 @@ def build_sd_dtb(stock_fdt: bytes, bootargs: str) -> tuple[bytes, dict]:
 
     return result, {
         "source_sha256": src_sha,
+        "source_normalized_sha256": norm_sha,
         "dtb_sha256": sha256(result).hexdigest(),
         "dtb_bytes": len(result),
         "nodes": len(staged),

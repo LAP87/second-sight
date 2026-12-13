@@ -1,27 +1,27 @@
 # Second Sight
 
-Clean-room SD card operating system builder for the **DJI Goggles 3** (retail firmware **01.00.1500**, build **35808**).
+Clean-room SD card operating system builder for the **DJI Goggles 3** (retail firmware **01.00.1500** / build **35808** and **01.00.1600** / build **38460**).
 
 **Zero proprietary DJI binaries, firmware, or configuration files are distributed in this repository.** Every proprietary file is extracted directly from your own goggles and transformed locally on your machine using declarative Linux 5.4.123-rt59 cold-state rules and original ARM64 assembly/C helpers.
 
 > **Disclaimer & Risk Notice**
 > - This is an independent, non-commercial research and interoperability tool — **not affiliated with, endorsed by, or supported by DJI**.
 > - **Use on your own hardware only, entirely at your own risk.** This software is provided **as-is, without warranty of any kind** (see [LICENSE](LICENSE)). Modifying your goggles may void your warranty or violate manufacturer terms of service.
-> - **Do not update past `01.00.1500` (build `35808`).** Newer DJI firmware updates (`01.00.1600` and future releases) are unsupported, and future updates may block ADB access; all commands fail-closed on any build other than `35808`.
+> - **Do not update past `01.00.1600` (build `38460`).** Newer DJI firmware releases are unsupported and may block ADB access; all commands fail-closed on any build other than `35808` (`01.00.1500`) or `38460` (`01.00.1600`).
 > - Second Sight does **not** bypass Secure Boot, firmware signing, flight-safety checks, NFZ restrictions, or RF regulatory limits.
-> - **Experimental status:** Bench-tested on **Windows** against retail build `35808`. Linux passive USB probing is implemented (community testing welcome); macOS falls back to running Toolya directly. Always keep battery >= 25% and any aircraft powered off during setup and capture reboots.
+> - **Experimental status:** Bench-tested on **Windows** against retail builds `35808` (`01.00.1500`) and `38460` (`01.00.1600`). Linux passive USB probing is implemented (community testing welcome); macOS falls back to running Toolya directly. Always keep battery >= 25% and any aircraft powered off during setup and capture reboots.
 
 ## What this builds
 
 A self-contained base SD card OS that boots via `kexec` automatically whenever your provisioned SD card is inserted (tap or hold the **Back** button once the stock wallpaper appears to cancel and stay on stock), or optionally from the **Natartos More menu**, leaving internal eMMC untouched and disabled in the incoming device tree:
-- Stock build 35808 UI, Real View, and normal service graph (with `dji_upgrade`, `dji_sec`, and `dji_amt` excluded).
+- Stock UI, Real View, and normal service graph for your firmware (`35808` or `38460`, with `dji_upgrade`, `dji_sec`, and `dji_amt` excluded).
 - Dedicated `G3ROOT` (ext4), `G3VENDOR` (ext4), and shared `G3VIDEO` (exFAT) DVR storage.
 - Unauthenticated root ADB (`G3SDADB`) over USB for your own mods and development.
 - Clean read-only ext4 root remount on shutdown/reboot, VISUB/MCTF camera power sequencing, and internal eMMC write guards.
 
 ## Prerequisites
 
-1. **DJI Goggles 3 on retail build `35808` (`01.00.1500`)** — all commands fail-closed on any other firmware build.
+1. **DJI Goggles 3 on retail build `35808` (`01.00.1500`) or `38460` (`01.00.1600`)** — all commands fail-closed on any other firmware build.
 2. **[Toolya](https://github.com/grom-labs/toolya)** (for session root ADB and SELinux permissive on stock during initial setup).
 3. **Python 3.12+**, **`adb`**, and **Zig 0.15.2+** (used to cross-compile the small static AArch64 C helpers, ARM64 kernel shims, and boot proxy — no Linux VM or WSL needed).
 4. A **microSD card (>= 8 GiB)** — can be partitioned & formatted directly inside the goggles via `second-sight format-sd --yes` (`NATARTOS` 64 MiB FAT32, `G3ROOT` ext4, `G3VIDEO` exFAT, `G3VENDOR` 512 MiB ext4 with stock vendor UUID).
@@ -47,7 +47,7 @@ It ignores SD OS boots (`G3SDADB`) and runs `toolya adb --yes --no-telemetry` au
 
 ### 1. Extract stock inputs from your goggles (read-only)
 
-With root ADB + SELinux permissive (`toolya selinux permissive --yes`) active on stock build 35808:
+With root ADB + SELinux permissive (`toolya selinux permissive --yes`) active on stock build `35808` or `38460`:
 
 ```sh
 second-sight extract --out work/extracted

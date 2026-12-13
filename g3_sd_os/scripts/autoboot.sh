@@ -7,9 +7,12 @@ set -u
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 cd /data/g3_sd_boot || fail 'The installed SD auto-boot payload is missing.'
-[ "$(uname -r)" = 5.4.123-rt59-g9f5c230d0af7-ab35808 ] || fail 'Expected the stock build 35808 kernel.'
+stock_build=$(getprop ro.build.version.incremental)
+case "$stock_build:$(uname -r)" in
+    35808:5.4.123-rt59-g9f5c230d0af7-ab35808|38460:5.4.123-rt59-g4d0cc6697013-ab38460) ;;
+    *) fail "Expected stock retail build 35808 or 38460, got ${stock_build:-unknown} / $(uname -r)." ;;
+esac
 [ -z "$(getprop ro.boot.init_rc)" ] || fail 'Auto-boot runs only from stock.'
-[ "$(getprop ro.build.version.incremental)" = 35808 ] || fail 'Expected retail build 35808.'
 [ "$(cat /sys/kernel/kexec_loaded)" = 0 ] || fail 'The normal kexec slot is busy.'
 boot_id=$(cat /proc/sys/kernel/random/boot_id) || fail 'Could not read the stock boot ID.'
 

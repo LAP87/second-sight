@@ -11,12 +11,12 @@ from urllib.request import urlopen
 
 from .constants import (
     ALPINE_INITRAMFS_URL,
-    STOCK_CONFIG_FILES,
+    BuildProfile,
+    PROFILE_35808,
     STOCK_INIT_BIN_SHA256,
     STOCK_IRIS_FIRMWARE_SHA256,
     STOCK_MODULE_OPTIONS,
     STOCK_MODULES,
-    STOCK_ROOT_FILES,
     STOCK_SYSTEM_INIT_FILES,
     STOCK_VENDOR_UUID,
 )
@@ -157,11 +157,11 @@ def _service_sections(src: bytes, service_names: set[str]) -> dict[str, list[str
     return selected
 
 
-def generate_sd_init_rc(extracted_dir: Path) -> bytes:
-    """Generate the complete build 35808 sdsvc.x (stock services - 3 excluded + root ADB + DVR)."""
+def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_35808) -> bytes:
+    """Generate the complete retail SD OS sdsvc.x (stock services - 3 excluded + root ADB + DVR)."""
     stock_root = {
         name: _read_verified(extracted_dir / "stock_root" / name, digest)
-        for name, (_, digest) in STOCK_ROOT_FILES.items()
+        for name, (_, digest) in profile.stock_root_files.items()
     }
     sys_init = {
         name: _read_verified(extracted_dir / "system_init" / name, digest)
@@ -169,7 +169,7 @@ def generate_sd_init_rc(extracted_dir: Path) -> bytes:
     }
     product_sh = _read_verified(
         extracted_dir / "stock_configs" / "product_config.sh",
-        STOCK_CONFIG_FILES["product_config.sh"][1],
+        profile.stock_config_files["product_config.sh"][1],
     )
 
     stock_rc = _read_sections(stock_root["stock_init.rc"])
@@ -267,12 +267,13 @@ def generate_sd_init_rc(extracted_dir: Path) -> bytes:
     pfd.insert(pfd.index("restorecon /data") + 1, "start vold")
 
     # Build on boot actions from verified stock product_config.sh
+    expected_props = PRODUCT_PROPERTIES | set(profile.extra_product_properties)
     product_actions = []
     for line in product_sh.decode("utf-8").splitlines():
         words = line.split()
-        if len(words) == 3 and words[0] == "setprop" and words[1] in PRODUCT_PROPERTIES and words[2] == "1":
+        if len(words) == 3 and words[0] == "setprop" and words[1] in expected_props and words[2] == "1":
             product_actions.append(line.strip())
-    if len(product_actions) != len(PRODUCT_PROPERTIES) or {l.split()[1] for l in product_actions} != PRODUCT_PROPERTIES:
+    if len(product_actions) != len(expected_props) or {l.split()[1] for l in product_actions} != expected_props:
         raise ValueError("Unexpected stock product_config.sh property sequence")
 
     boot_actions = [
@@ -360,7 +361,8 @@ def generate_sd_init_rc(extracted_dir: Path) -> bytes:
     ]
 
     # Add remaining stock integration services
-    extras = _service_sections(stock_root["stock_init.rc"], ROOT_SERVICES)
+    root_services = ROOT_SERVICES | set(profile.extra_root_services)
+    extras = _service_sections(stock_root["stock_init.rc"], root_services)
     for name, svc_set in INTEGRATION_SERVICE_SOURCES.items():
         src = sys_init[name]
         if name == "vold.rc":
@@ -388,17 +390,20 @@ def generate_sd_init_rc(extracted_dir: Path) -> bytes:
             ):
                 raise ValueError(f"Forbidden action in SD init profile: {line}")
 
-    rendered = "# Build 35808 SD OS init profile (generated from user's stock build 35808).\n\n" + "\n\n".join(
+    rendered = (
+        f"# Build {profile.build_incremental} SD OS init profile "
+        f"(generated from user's stock build {profile.build_incremental}).\n\n"
+    ) + "\n\n".join(
         "\n".join([h, *(f"    {l}" for l in acts)]) for h, acts in cfg.items()
     ) + "\n"
     return rendered.encode("utf-8")
 
 
-def generate_dvr_storage_json(extracted_dir: Path) -> bytes:
+def generate_dvr_storage_json(extracted_dir: Path, profile: BuildProfile = PROFILE_35808) -> bytes:
     """Patch user's stock media_storage_conf.json to route goggles DVR to G3VIDEO."""
     stock = _read_verified(
         extracted_dir / "stock_configs" / "media_storage_conf.json",
-        STOCK_CONFIG_FILES["media_storage_conf.json"][1],
+        profile.stock_config_files["media_storage_conf.json"][1],
     )
     patched = _replace_once(
         stock,
@@ -472,6 +477,7 @@ def build_initramfs(
     alpine_initramfs: Path | None,
     cache_dir: Path,
     *,
+    profile: BuildProfile = PROFILE_35808,
     card_rc_sha256: str | None = None,
     splash: str | Path | None = None,
 ) -> tuple[bytes, dict[str, bytes], dict]:
@@ -479,16 +485,21 @@ def build_initramfs(
     busybox, musl = load_alpine_busybox(alpine_initramfs, cache_dir)
 
     with TemporaryDirectory() as tmp:
-        sd_mount = compile_static_aarch64(zig, C_DIR / "sd_android_mount.c", Path(tmp) / "sd-mount")
+        sd_mount = compile_static_aarch64(
+            zig,
+            C_DIR / "sd_android_mount.c",
+            Path(tmp) / "sd-mount",
+            extra_flags=(f'-DG3_SUBTREE="{profile.subtree_name}"',),
+        )
 
     sd_fstab = (SCRIPTS_DIR / "sd_android.fstab").read_bytes().replace(b"\r\n", b"\n")
     early_mount_rc = (SCRIPTS_DIR / "sd_android_early_mount.rc").read_bytes().replace(b"\r\n", b"\n")
-    sd_init_rc = generate_sd_init_rc(extracted_dir)
-    dvr_storage = generate_dvr_storage_json(extracted_dir)
+    sd_init_rc = generate_sd_init_rc(extracted_dir, profile=profile)
+    dvr_storage = generate_dvr_storage_json(extracted_dir, profile=profile)
 
     stock_fstab = _read_verified(
         extracted_dir / "stock_configs" / "fstab.e3t",
-        STOCK_CONFIG_FILES["fstab.e3t"][1],
+        profile.stock_config_files["fstab.e3t"][1],
     )
     media_rows = [l for l in stock_fstab.splitlines() if l.startswith(MEDIA_SOURCE.encode("ascii"))]
     if len(media_rows) != 1:
@@ -496,7 +507,7 @@ def build_initramfs(
     vold_fstab = sd_fstab.rstrip() + b"\n" + media_rows[0] + b"\n"
 
     # Verify stock dji.json hash and module hashes captured from user's goggles
-    dji_json_sha = STOCK_CONFIG_FILES["dji.json"][1]
+    dji_json_sha = profile.stock_config_files["dji.json"][1]
     _read_verified(extracted_dir / "stock_configs" / "dji.json", dji_json_sha)
     modules_manifest = extracted_dir / "modules.sha256"
     if not modules_manifest.is_file():
@@ -536,6 +547,9 @@ def build_initramfs(
         template = template.replace(tok, val)
 
     script = template.encode("ascii")
+    if script.count(b".g3-android-35808") != 4:
+        raise ValueError("Expected four .g3-android-35808 subtree references in bootstrap template")
+    script = script.replace(b".g3-android-35808", profile.subtree_name.encode("ascii"))
     script = _replace_once(script, b"androidboot.init_rc=/init.rc", f"androidboot.init_rc=/{PROFILE_NAME}".encode("ascii"))
     if script.count(b"$root/init.rc") != 2:
         raise ValueError("Expected two $root/init.rc references in bootstrap template")
@@ -577,7 +591,7 @@ def build_initramfs(
 
     # Wire G3VENDOR, G3VIDEO vold setup, and DVR storage/init overlays
     before_unmount = b'require_emmc_absent\n"$bb" umount "$readonly"'
-    stock_storage_sha = STOCK_CONFIG_FILES["media_storage_conf.json"][1]
+    stock_storage_sha = profile.stock_config_files["media_storage_conf.json"][1]
     setup = (
         'root_partition=$("$bb" readlink -f "/sys/dev/block/$devnum") || restart_stock SD_ROOT_PARTITION_UNKNOWN\n'
         f"vendor_uuid={STOCK_VENDOR_UUID}\n"

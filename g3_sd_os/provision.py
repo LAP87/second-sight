@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from .constants import BUILD_INCREMENTAL, STOCK_EARLY_MOUNT_RC_SHA256, STOCK_INIT_BIN_SHA256, STOCK_VENDOR_UUID
+from .constants import STOCK_INIT_BIN_SHA256, STOCK_VENDOR_UUID, profile_for_release
 from .extract import adb_checked, adb_cmd, adb_shell_text, verify_stock_session
 from .zig_tools import compile_static_aarch64
 
@@ -184,13 +184,20 @@ def provision_sd_card(
 ) -> None:
     """Clone stock /system, /vendor, /init, /cali, /factory_data onto G3ROOT & G3VENDOR and install SD configs."""
     manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
+    profile = profile_for_release(manifest["stock_release"])
     sd = manifest["sd_android"]
     root_uuid = str(UUID(sd["root_uuid"]))
     fixture_id = sd["fixture_id"]
     rc_path = sd["rc_path"]
+    subtree_name = profile.subtree_name
 
     base = adb_cmd(adb, serial)
-    verify_stock_session(base, require_permissive=True)
+    session = verify_stock_session(base, require_permissive=True)
+    if session["profile"] != profile:
+        raise RuntimeError(
+            f"Bundle targets build {profile.build_incremental} ({profile.firmware_version}), "
+            f"but connected goggles are on build {session['profile'].build_incremental}"
+        )
 
     # Check card has G3ROOT with the exact UUID this bundle was built for
     card = detect_sd_card(adb=adb, serial=serial)
@@ -279,7 +286,7 @@ def provision_sd_card(
             "card=/dev/g3-android-config/card; mkdir -p \"$card\"; "
             "trap 'umount \"$card\" 2>/dev/null || true; rm -rf /dev/g3-android-config' EXIT; "
             f"mount -t ext4 -o rw,nosuid,nodev '{g3root_dev}' \"$card\"; "
-            "root=\"$card/.g3-android-35808\"; "
+            f"root=\"$card/{subtree_name}\"; "
             f"[ \"$(sha256sum \"$root/init\" | cut -d ' ' -f 1)\" = '{STOCK_INIT_BIN_SHA256}' ]; "
             "for d in cali factory_data; do "
             "  if [ -z \"$(find \"$root/$d\" -mindepth 1 -maxdepth 1 -print)\" ]; then "
@@ -330,7 +337,8 @@ def install_launcher(launcher_dir: Path, *, adb: str = "adb", serial: str | None
         raise FileNotFoundError(f"Incomplete launcher package at {launcher_dir}")
 
     base = adb_cmd(adb, serial)
-    verify_stock_session(base, require_permissive=True)
+    session = verify_stock_session(base, require_permissive=True)
+    stock_build = session["profile"].build_incremental
 
     # Confirm Natartos is installed before touching /vendor/natartos
     has_natartos = adb_shell_text(base, "[ -d /vendor/natartos/mods ] && [ -d /vendor/natartos/enabled ] && echo OK || echo MISSING")
@@ -348,7 +356,7 @@ def install_launcher(launcher_dir: Path, *, adb: str = "adb", serial: str | None
         base,
         (
             "set -eu; "
-            f"[ \"$(getprop ro.build.version.incremental)\" = {BUILD_INCREMENTAL} ]; "
+            f"[ \"$(getprop ro.build.version.incremental)\" = {stock_build} ]; "
             "[ \"$(cat /sys/kernel/kexec_loaded)\" = 0 ]; "
             "src=/dev/g3-sd-boot-install; "
             "(cd \"$src\" && sha256sum -c payload.sha256); "

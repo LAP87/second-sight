@@ -23,14 +23,13 @@ from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from .constants import (
-    BUILD_INCREMENTAL,
     DT_EMMC,
     DT_SD,
     KERNEL_PHYS_START,
-    KERNEL_RELEASE,
     KEXEC_MEM_MAX,
     KEXEC_MEM_MIN,
     STOCK_GPS_HAL_SHA256,
+    profile_for_release,
 )
 from .extract import adb_checked, adb_cmd, adb_shell_text, verify_stock_session
 from .fdt import parse_fdt
@@ -77,8 +76,7 @@ def install_autoboot(
 ) -> None:
     """Install standalone card-present SD OS auto-boot (with Back-button cancel) onto /vendor."""
     manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("stock_release") != KERNEL_RELEASE:
-        raise ValueError(f"Bundle stock_release mismatch: {manifest.get('stock_release')!r}")
+    profile = profile_for_release(manifest.get("stock_release", ""))
     if manifest.get("load_window") != {"start": KEXEC_MEM_MIN, "end_inclusive": KEXEC_MEM_MAX}:
         raise ValueError("Unexpected kexec load window in bundle manifest")
 
@@ -117,7 +115,12 @@ def install_autoboot(
     payloads["selinux_phys"] = (selinux_phys + "\n").encode("ascii")
 
     base = adb_cmd(adb, serial)
-    verify_stock_session(base, require_permissive=True)
+    session = verify_stock_session(base, require_permissive=True)
+    if session["profile"] != profile:
+        raise RuntimeError(
+            f"Bundle targets build {profile.build_incremental} ({profile.firmware_version}), "
+            f"but connected goggles are on build {session['profile'].build_incremental}"
+        )
 
     # Compile & ELF-verify Stage-1 proxy + Stage-2 worker + stop_stock_mic_dma
     with TemporaryDirectory() as tmp:
@@ -128,7 +131,12 @@ def install_autoboot(
 
         proxy_bytes = compile_gps_proxy_aarch64(zig, C_DIR / "gps_autoboot_proxy.c", proxy_path)
         proxy_sha = sha256(proxy_bytes).hexdigest()
-        worker_bytes = compile_static_aarch64(zig, C_DIR / "autoboot_worker.c", worker_path)
+        worker_bytes = compile_static_aarch64(
+            zig,
+            C_DIR / "autoboot_worker.c",
+            worker_path,
+            extra_flags=(f'-DEXPECTED_RELEASE="{profile.kernel_release}"',),
+        )
         worker_sha = sha256(worker_bytes).hexdigest()
         mic_bytes = compile_static_aarch64(zig, C_DIR / "stop_stock_mic_dma.c", mic_path)
         mic_sha = sha256(mic_bytes).hexdigest()
@@ -187,7 +195,7 @@ def install_autoboot(
             base,
             (
                 "set -eu; "
-                f"[ \"$(getprop ro.build.version.incremental)\" = {BUILD_INCREMENTAL} ]; "
+                f"[ \"$(getprop ro.build.version.incremental)\" = {profile.build_incremental} ]; "
                 "[ \"$(cat /sys/kernel/kexec_loaded)\" = 0 ]; "
                 "src=/dev/g3-autoboot-stage; "
                 "(cd \"$src\" && sha256sum -c payload.sha256); "

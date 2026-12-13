@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from uuid import UUID
 
-from .constants import DT_EMMC, DT_SD, KERNEL_RELEASE, KEXEC_MEM_MAX, KEXEC_MEM_MIN
+from .constants import DT_EMMC, DT_SD, KEXEC_MEM_MAX, KEXEC_MEM_MIN, profile_for_release
 from .fdt import parse_fdt
 from .zig_tools import compile_shared_aarch64, compile_static_aarch64
 
@@ -26,8 +26,7 @@ def build_launcher_package(
 ) -> Path:
     """Compile mod_sd_boot.so, g3_sd_boot, stop_stock_mic_dma and assemble vendor-stage/."""
     manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("stock_release") != KERNEL_RELEASE:
-        raise ValueError(f"Bundle stock_release mismatch: {manifest.get('stock_release')!r}")
+    profile_for_release(manifest.get("stock_release", ""))
     if manifest.get("load_window") != {"start": KEXEC_MEM_MIN, "end_inclusive": KEXEC_MEM_MAX}:
         raise ValueError("Unexpected kexec load window in bundle manifest")
 

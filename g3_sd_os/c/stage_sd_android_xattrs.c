@@ -5,7 +5,7 @@
 #include <sys/stat.h>
 #include <sys/xattr.h>
 
-static int match_xattr(const char *source, const char *root, const char *name, int copy)
+static int match_xattr(const char *source, const char *root, const char *name, int copy, int optional)
 {
     char destination[256];
     unsigned char stock_value[256];
@@ -15,6 +15,15 @@ static int match_xattr(const char *source, const char *root, const char *name, i
         return 1;
 
     ssize_t stock_length = lgetxattr(source, name, stock_value, sizeof(stock_value));
+    if (stock_length < 0 && errno == ENODATA && optional) {
+        ssize_t sd_check = lgetxattr(destination, name, sd_value, sizeof(sd_value));
+        if (sd_check < 0 && errno == ENODATA) {
+            printf("%s %s absent on both stock and SD (ok)\n", source, name);
+            return 0;
+        }
+        fprintf(stderr, "%s unexpectedly present on %s\n", name, destination);
+        return 1;
+    }
     if (stock_length <= 0) {
         fprintf(stderr, "Cannot read %s on %s: %s\n", name, source,
                 stock_length < 0 ? strerror(errno) : "empty value");
@@ -48,6 +57,6 @@ int main(int argc, char **argv)
         return 2;
     }
     int copy = strcmp(argv[1], "--copy") == 0;
-    return match_xattr("/system/bin/logd", argv[2], "security.capability", copy) ||
-           match_xattr("/vendor", argv[2], "security.restorecon_last", copy);
+    return match_xattr("/system/bin/logd", argv[2], "security.capability", copy, 0) ||
+           match_xattr("/vendor", argv[2], "security.restorecon_last", copy, 1);
 }

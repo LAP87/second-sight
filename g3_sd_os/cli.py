@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 from .adb_watch import DEFAULT_IGNORE, watch_loop
 from .autoboot import install_autoboot, uninstall_autoboot
 from .capture_init import capture_init_region, restore_build_prop
-from .constants import KERNEL_RELEASE, KEXEC_MEM_MAX, KEXEC_MEM_MIN, STOCK_INIT_BIN_SHA256
+from .constants import KEXEC_MEM_MAX, KEXEC_MEM_MIN, STOCK_INIT_BIN_SHA256, SUPPORTED_BUILDS_DESC
 from .extract import extract_stock_inputs
 from .fdt import build_sd_dtb
 from .initramfs import PROFILE_NAME, build_initramfs
@@ -87,11 +87,13 @@ def _cmd_build(args: argparse.Namespace) -> int:
     )
 
     print("1/3 Building clean-room kernel Image ...")
-    image, _, kernel_rep = build_kernel_image(warm_kernel, init_capture, root_uuid, attempt, zig)
+    image, symbols, kernel_rep = build_kernel_image(warm_kernel, init_capture, root_uuid, attempt, zig)
+    profile = symbols.profile
+    print(f"    Build:         {profile.build_incremental} ({profile.firmware_version})")
     print(f"    Image SHA-256: {kernel_rep['image_sha256']}")
 
     print("2/3 Patching stock FDT (disable eMMC, set SD bootargs) ...")
-    dtb, dtb_rep = build_sd_dtb(stock_fdt, bootargs)
+    dtb, dtb_rep = build_sd_dtb(stock_fdt, bootargs, profile=profile)
     print(f"    DTB SHA-256:   {dtb_rep['dtb_sha256']}")
 
     print("3/3 Generating SD init configs and packing rootfs.cpio.gz ...")
@@ -104,6 +106,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
         zig,
         args.alpine_initramfs.resolve() if args.alpine_initramfs else None,
         cache_dir,
+        profile=profile,
         card_rc_sha256=args.card_rc_sha256,
         splash=args.splash,
     )
@@ -123,8 +126,10 @@ def _cmd_build(args: argparse.Namespace) -> int:
     )
 
     manifest = {
-        "scope": "Base Goggles 3 build 35808 SD OS (stock UI, G3VIDEO DVR, root ADB)",
-        "stock_release": KERNEL_RELEASE,
+        "scope": f"Base Goggles 3 build {profile.build_incremental} ({profile.firmware_version}) SD OS (stock UI, G3VIDEO DVR, root ADB)",
+        "build": profile.build_incremental,
+        "firmware_version": profile.firmware_version,
+        "stock_release": profile.kernel_release,
         "attempt": attempt,
         "bootargs": bootargs,
         "ram_staging_dir": stage,
@@ -138,7 +143,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
         "dtb": dtb_rep,
         "initramfs": initramfs_rep,
         "sd_android": {
-            "subtree": "/.g3-android-35808",
+            "subtree": profile.subtree_path,
             "root_uuid": str(root_uuid),
             "fixture_id": fixture_id,
             "init_sha256": STOCK_INIT_BIN_SHA256,
@@ -216,7 +221,7 @@ def _cmd_uninstall_autoboot(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="second-sight",
-        description="Second Sight — clean-room SD card OS builder for DJI Goggles 3 (retail build 35808).",
+        description=f"Second Sight — clean-room SD card OS builder for DJI Goggles 3 (builds {SUPPORTED_BUILDS_DESC}).",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -236,7 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.set_defaults(func=_cmd_watch_adb)
 
     # extract
-    ex = sub.add_parser("extract", help="Extract verified stock build 35808 inputs from your goggles (read-only).")
+    ex = sub.add_parser("extract", help="Extract verified stock retail inputs from your goggles (read-only).")
     ex.add_argument("--out", type=Path, default=Path("extracted"), help="Output directory for extracted stock inputs")
     ex.add_argument("--adb", default="adb")
     ex.add_argument("--serial")

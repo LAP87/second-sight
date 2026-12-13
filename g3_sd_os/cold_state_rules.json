@@ -1,6 +1,9 @@
 {
-  "stock_release": "5.4.123-rt59-g9f5c230d0af7-ab35808",
-  "rule_count": 1253,
+  "supported_releases": [
+    "5.4.123-rt59-g9f5c230d0af7-ab35808",
+    "5.4.123-rt59-g4d0cc6697013-ab38460"
+  ],
+  "rule_count": 1254,
   "rules": [
     {
       "symbol": "vdso_spec",
@@ -707,9 +710,8 @@
     {
       "symbol": "argv_init",
       "field_offset": 0,
-      "op": "sym_ptr",
-      "target": "num_spec.69480",
-      "addend": 1412161
+      "op": "rodata_str",
+      "value": "init"
     },
     {
       "symbol": "argv_init",
@@ -1952,9 +1954,8 @@
     {
       "symbol": "tick_bc_dev",
       "field_offset": 112,
-      "op": "sym_ptr",
-      "target": "num_spec.69480",
-      "addend": 1478088
+      "op": "rodata_str",
+      "value": "broadcast"
     },
     {
       "symbol": "tick_bc_dev",
@@ -5403,9 +5404,8 @@
     {
       "symbol": "platform_bus",
       "field_offset": 112,
-      "op": "sym_ptr",
-      "target": "num_spec.69480",
-      "addend": 1458648
+      "op": "rodata_str",
+      "value": "platform"
     },
     {
       "symbol": "platform_bus",
@@ -7461,6 +7461,12 @@
     {
       "symbol": "contig_page_data",
       "field_offset": 5920,
+      "op": "zero",
+      "size": 32
+    },
+    {
+      "symbol": "watchdog_miscdev",
+      "field_offset": 24,
       "op": "zero",
       "size": 32
     }

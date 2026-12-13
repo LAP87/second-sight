@@ -121,6 +121,8 @@ tail_device_shutdown:
 
 .Lslash:
     .asciz "/"
+.global sd_root_subtree
+sd_root_subtree:
 .Lsubtree:
     .asciz ".g3-android-35808"
 .Lext4:

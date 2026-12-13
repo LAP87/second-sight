@@ -1,4 +1,4 @@
-"""Build 35808 (01.00.1500) verification pins and layout constants.
+"""Supported retail build verification pins and layout constants (35808 / 01.00.1500 and 38460 / 01.00.1600).
 
 This module contains only hashes, memory-layout constants, and stock file paths
 used to fail-closed when verifying files extracted from the user's own goggles.
@@ -7,13 +7,11 @@ No proprietary DJI binaries or file contents are stored in this repository.
 
 from __future__ import annotations
 
-# Target stock firmware identity (fail-closed on any other build)
-BUILD_INCREMENTAL = "35808"
-FIRMWARE_VERSION = "01.00.1500"
-KERNEL_RELEASE = "5.4.123-rt59-g9f5c230d0af7-ab35808"
-KERNEL_VERSION_PREFIX = "#4 SMP PREEMPT_RT "
+from dataclasses import dataclass, field
 
-# Kernel physical/virtual footprint on retail build 35808
+
+# Shared kernel/hardware layout constants across supported retail builds (35808, 38460)
+KERNEL_VERSION_PREFIX = "#4 SMP PREEMPT_RT "
 PAGE_SIZE = 4096
 KERNEL_PHYS_START = 0x00080000
 KERNEL_IMAGE_SIZE = 30_068_736  # 0x1CAD000
@@ -36,18 +34,17 @@ DT_CAMERA = "/soc/cam_loader"
 RAMOOPS_ADDRESS = 0x3B900000
 RAMOOPS_SIZE = 0x100000
 
-# Stock verification hashes on retail build 35808
-STOCK_SYSTEM_MAP_SHA256 = "a53f5d10b8807080ec1aceed7d1fa5f564125ba615f3b3bd7ff3ad7236133bde"
-STOCK_INIT_TEXT_SHA256 = "53ace1085e18ef99ffba268dd0b4025ce18fa041ae6c51af29ff0758802206b5"
-STOCK_FDT_SHA256 = "53f3a56ee0846ce0beaa56edd267f0030723ff1f603e8bd41eb500ad1b3dae64"
+# Shared stock hashes identical across builds 35808 (01.00.1500) and 38460 (01.00.1600)
 STOCK_INIT_BIN_SHA256 = "34ef4e4241b054e1f083e32265d7a5a4ec32c8aeed9297dc692c5bac883013bb"
-STOCK_VENDOR_BUILD_PROP_SHA256 = "b7872c2f162acd1f13bf51193fa62bbadb2f378e3de631abd041389e0baf3170"
 STOCK_GPS_HAL_SHA256 = "57a7043d91e83775ac792c641e122f5cfc61703ce01225d068bc6d34dda79cfe"
 NATARTOS_GPS_PROXY_SHA256 = "64766260b132c66bfabacede76e7829a74d2c2b4ccafac9484ecf68ad96ef490"
 STOCK_LOGO_SHA256 = "f97c84296cbff116ffea5ce8235460f4f44be7a20b58e68ed34f2a1dd37f06d6"
 STOCK_VENDOR_UUID = "57f8f4bc-abf4-655f-bf67-946fc0f9f25b"
+STOCK_EARLY_MOUNT_RC_SHA256 = "4b5346a79275137284d74718a9131e780c0d5dc04e17e8b096eeeb08fd6a1c4e"
+STOCK_FSTAB_E3T_SHA256 = "757ce6df4cf1b6cb55e167b244c91016bec699ba0c077452d263ffa8e754ba7e"
+STOCK_MEDIA_STORAGE_CONF_SHA256 = "4c43620bcf1b32832ce7c59a4eaa2e914e6e073c8e9edb14d7e9935460e9d709"
 
-# Stock Iris display firmware hashes (extracted from user's /vendor/firmware/iris/)
+# Stock Iris display firmware hashes (identical across 35808 and 38460)
 STOCK_IRIS_FIRMWARE_SHA256 = {
     "iris6.fw": "a5a14e1fc1f9fd01f16e4c93bdabfe1fe9faac8921e5c823d728418145c3d858",
     "p11_iris6_ccf1b.fw": "2c3328904409f90765f0ea8fed4af3956f6b170647e19873112b4f1119afd6fb",
@@ -55,13 +52,7 @@ STOCK_IRIS_FIRMWARE_SHA256 = {
     "p11_iris6_ccf3b.fw": "85833ca56484c91f2539bb3d38b683d4fd4f3ebb2dc2cad149610e021e3495a7",
 }
 
-# Stock init / config files extracted from the user's goggles to generate sdsvc.x & DVR overlay
-STOCK_ROOT_FILES = {
-    "stock_init.rc": ("/init.rc", "c16011d67fb9c3db36f70e97b919a23ca333c26083f49567f89088c92d86f2b3"),
-    "stock_init.devtmpfs.rc": ("/init.devtmpfs.rc", "440ada40e1fdd6385601b533f755790e0845ca49289cb6b459c787d78d0a0b42"),
-    "stock_init.environ.rc": ("/init.environ.rc", "3ea9d09508e10ae4b0172302d4ad4554c786cc6ee7351f4c06fa2db73a80c7c7"),
-}
-
+# Stock /system/etc/init/*.rc files (all 19 identical across 35808 and 38460)
 STOCK_SYSTEM_INIT_FILES = {
     "logd.rc": "6d3fe9cb8cab00efe90645e9864d852e23c440ba4f0ba79b37d4886a80356db2",
     "servicemanager.rc": "044ab296b26ea962354c1f904ecffe49960f757f7d0c20c24c0426d8003ae4a2",
@@ -84,13 +75,6 @@ STOCK_SYSTEM_INIT_FILES = {
     "init.log.rc": "11fc2d6d845736c84d050be875677a75dd7af140c472792a572c81984cf5ab45",
 }
 
-STOCK_CONFIG_FILES = {
-    "product_config.sh": ("/system/bin/product_config.sh", "00de97f581aecf7b2b7c7442598a0fbc0582495d32ee2590966dd0a543e47c5b"),
-    "dji.json": ("/system/etc/dji.json", "3d2858884dfb10e2d3d1f7af6b85f9204efb5ca7f8b6c819c4bdd85277eded95"),
-    "fstab.e3t": ("/vendor/etc/fstab.e3t", "757ce6df4cf1b6cb55e167b244c91016bec699ba0c077452d263ffa8e754ba7e"),
-    "media_storage_conf.json": ("/system/etc/media_storage_conf.json", "4c43620bcf1b32832ce7c59a4eaa2e914e6e073c8e9edb14d7e9935460e9d709"),
-}
-
 # Stock kernel modules loaded by sdsvc.x (hashed on device during extract and verified in initramfs)
 STOCK_MODULES = (
     "icc_chnl", "camecg_drv", "ask_dsp_pm", "ask_dsp_driver", "vc_encoder_pm_jpeg",
@@ -110,8 +94,151 @@ STOCK_MODULE_OPTIONS = {
     "vc_decoder": "platform=e3t",
 }
 
-# Stock early mount RC hash on G3ROOT before SD provisioning
-STOCK_EARLY_MOUNT_RC_SHA256 = "4b5346a79275137284d74718a9131e780c0d5dc04e17e8b096eeeb08fd6a1c4e"
+
+@dataclass(frozen=True)
+class BuildProfile:
+    """Fail-closed per-build verification pins for a supported retail firmware release."""
+
+    build_incremental: str
+    firmware_version: str
+    kernel_release: str
+    kallsyms_relative_base_at: int
+    kallsyms_symbol_count: int
+    system_map_sha256: str
+    init_text_sha256: str
+    stock_fdt_normalized_sha256: str
+    stock_vendor_build_prop_sha256: str
+    stock_init_rc_sha256: str
+    product_config_sha256: str
+    dji_json_sha256: str
+    spi_slave_mic_ko_sha256: str
+    extra_root_services: tuple[str, ...] = ()
+    extra_product_properties: tuple[str, ...] = ()
+    symbol_aliases: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def subtree_name(self) -> str:
+        return f".g3-android-{self.build_incremental}"
+
+    @property
+    def subtree_path(self) -> str:
+        return f"/{self.subtree_name}"
+
+    @property
+    def stock_root_files(self) -> dict[str, tuple[str, str]]:
+        return {
+            "stock_init.rc": ("/init.rc", self.stock_init_rc_sha256),
+            "stock_init.devtmpfs.rc": (
+                "/init.devtmpfs.rc",
+                "440ada40e1fdd6385601b533f755790e0845ca49289cb6b459c787d78d0a0b42",
+            ),
+            "stock_init.environ.rc": (
+                "/init.environ.rc",
+                "3ea9d09508e10ae4b0172302d4ad4554c786cc6ee7351f4c06fa2db73a80c7c7",
+            ),
+        }
+
+    @property
+    def stock_config_files(self) -> dict[str, tuple[str, str]]:
+        return {
+            "product_config.sh": ("/system/bin/product_config.sh", self.product_config_sha256),
+            "dji.json": ("/system/etc/dji.json", self.dji_json_sha256),
+            "fstab.e3t": ("/vendor/etc/fstab.e3t", STOCK_FSTAB_E3T_SHA256),
+            "media_storage_conf.json": ("/system/etc/media_storage_conf.json", STOCK_MEDIA_STORAGE_CONF_SHA256),
+        }
+
+
+PROFILE_35808 = BuildProfile(
+    build_incremental="35808",
+    firmware_version="01.00.1500",
+    kernel_release="5.4.123-rt59-g9f5c230d0af7-ab35808",
+    kallsyms_relative_base_at=0xB64528,
+    kallsyms_symbol_count=86569,
+    system_map_sha256="a53f5d10b8807080ec1aceed7d1fa5f564125ba615f3b3bd7ff3ad7236133bde",
+    init_text_sha256="53ace1085e18ef99ffba268dd0b4025ce18fa041ae6c51af29ff0758802206b5",
+    stock_fdt_normalized_sha256="28e23c1b89ffd3eee25d56897af887110e527c4290d2b72db81c1d9965ab69e1",
+    stock_vendor_build_prop_sha256="b7872c2f162acd1f13bf51193fa62bbadb2f378e3de631abd041389e0baf3170",
+    stock_init_rc_sha256="c16011d67fb9c3db36f70e97b919a23ca333c26083f49567f89088c92d86f2b3",
+    product_config_sha256="00de97f581aecf7b2b7c7442598a0fbc0582495d32ee2590966dd0a543e47c5b",
+    dji_json_sha256="3d2858884dfb10e2d3d1f7af6b85f9204efb5ca7f8b6c819c4bdd85277eded95",
+    spi_slave_mic_ko_sha256="628d5f0b2ac7ce2d385710e416388b992073c90b92a7b63525c78714c356d2e2",
+)
+
+PROFILE_38460 = BuildProfile(
+    build_incremental="38460",
+    firmware_version="01.00.1600",
+    kernel_release="5.4.123-rt59-g4d0cc6697013-ab38460",
+    kallsyms_relative_base_at=0xB64DA0,
+    kallsyms_symbol_count=86567,
+    system_map_sha256="4283bdd5a364a82a55b0cb30fe57aee22eb40f0c213845f2721d19a69dd7873d",
+    init_text_sha256="1cd4095069eecacf5ca7c2ce2625bf56a9328e438f04e040a403e0a35c5595f9",
+    stock_fdt_normalized_sha256="066d6fd62aa2324cdcdd5b790bd15cda7d3a8a0f575474a3050ef16b8a4d6c94",
+    stock_vendor_build_prop_sha256="ec214126d43eb01cbf921dd7503adce5a806d1b9ba96843ab7f4ff23bd9411c7",
+    stock_init_rc_sha256="361ca689145b1d7e851c4c35249f47a70a153ea11e4dc68464eef22000ac95c2",
+    product_config_sha256="7e0547e7463dc228e77808d774342092ce7dff13dcd393517c74b80accaacc7a",
+    dji_json_sha256="61132b7c2f35a86146bc2a3e0b7158446e7101d74bf6bf24abbfb4d463d7493a",
+    spi_slave_mic_ko_sha256="7eee4cbe08739908418ac6c72553ad393c37764e558d8bf2435665b14dbce7ec",
+    extra_root_services=("interconnect_service",),
+    extra_product_properties=("dji.interconnect_service",),
+    symbol_aliases={"panel_num.49616": "panel_num.49632", "first.49692": "first.49708"},
+)
+
+BUILD_PROFILES: dict[str, BuildProfile] = {
+    PROFILE_35808.build_incremental: PROFILE_35808,
+    PROFILE_38460.build_incremental: PROFILE_38460,
+}
+
+SUPPORTED_BUILDS_DESC = ", ".join(
+    f"{p.build_incremental} ({p.firmware_version})" for p in BUILD_PROFILES.values()
+)
+
+
+def profile_for_build(build: str) -> BuildProfile:
+    """Look up a supported BuildProfile by ro.build.version.incremental (fail-closed)."""
+    profile = BUILD_PROFILES.get(build)
+    if profile is None:
+        raise RuntimeError(
+            f"Unsupported goggles build: ro.build.version.incremental={build!r} "
+            f"(supported retail builds: {SUPPORTED_BUILDS_DESC})"
+        )
+    return profile
+
+
+def profile_for_release(release: str) -> BuildProfile:
+    """Look up a supported BuildProfile by Linux kernel release string (fail-closed)."""
+    for profile in BUILD_PROFILES.values():
+        if profile.kernel_release == release:
+            return profile
+    raise ValueError(
+        f"Unsupported kernel release: {release!r} "
+        f"(supported: {', '.join(p.kernel_release for p in BUILD_PROFILES.values())})"
+    )
+
+
+def detect_kernel_profile(image: bytes | bytearray) -> BuildProfile:
+    """Identify the supported BuildProfile from the Linux version banner in a kernel dump."""
+    matches = [
+        p for p in BUILD_PROFILES.values()
+        if f"Linux version {p.kernel_release} ".encode("ascii") in image
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"Kernel dump does not match a unique supported retail release "
+            f"({', '.join(p.kernel_release for p in BUILD_PROFILES.values())})"
+        )
+    return matches[0]
+
+
+# Backward-compatible aliases (build 35808 defaults)
+BUILD_INCREMENTAL = PROFILE_35808.build_incremental
+FIRMWARE_VERSION = PROFILE_35808.firmware_version
+KERNEL_RELEASE = PROFILE_35808.kernel_release
+STOCK_SYSTEM_MAP_SHA256 = PROFILE_35808.system_map_sha256
+STOCK_INIT_TEXT_SHA256 = PROFILE_35808.init_text_sha256
+STOCK_FDT_SHA256 = "53f3a56ee0846ce0beaa56edd267f0030723ff1f603e8bd41eb500ad1b3dae64"
+STOCK_VENDOR_BUILD_PROP_SHA256 = PROFILE_35808.stock_vendor_build_prop_sha256
+STOCK_ROOT_FILES = PROFILE_35808.stock_root_files
+STOCK_CONFIG_FILES = PROFILE_35808.stock_config_files
 
 # Upstream Alpine AArch64 initramfs (supplies open-source BusyBox + musl for initramfs)
 ALPINE_INITRAMFS_URL = "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/netboot/initramfs-virt"

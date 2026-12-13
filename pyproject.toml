@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "second-sight"
 version = "0.1.0"
-description = "Second Sight — clean-room SD card dual-boot OS builder for DJI Goggles 3 (retail build 35808)"
+description = "Second Sight — clean-room SD card dual-boot OS builder for DJI Goggles 3 (builds 35808 & 38460)"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"

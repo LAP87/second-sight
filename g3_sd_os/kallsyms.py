@@ -1,4 +1,4 @@
-"""Decode Linux 5.4 ARM64 kallsyms directly from a build 35808 kernel dump."""
+"""Decode Linux 5.4 ARM64 kallsyms directly from a supported retail kernel dump."""
 
 from __future__ import annotations
 
@@ -8,12 +8,10 @@ from dataclasses import dataclass
 from hashlib import sha256
 from struct import unpack_from
 
-from .constants import KERNEL_IMAGE_SIZE, KERNEL_RELEASE, STOCK_SYSTEM_MAP_SHA256
+from .constants import BuildProfile, KERNEL_IMAGE_SIZE, detect_kernel_profile
 
 
 IMAGE_BASE = 0xFFFFFFC010080000
-RELATIVE_BASE_AT = 0xB64528
-EXPECTED_SYMBOL_COUNT = 86569
 
 
 def _align8(offset: int) -> int:
@@ -28,11 +26,12 @@ class Symbol:
 
 
 class SymbolMap:
-    """Indexed view of the decoded build 35808 kernel symbol table."""
+    """Indexed view of the decoded retail kernel symbol table."""
 
-    def __init__(self, symbols: list[Symbol], map_sha256: str) -> None:
+    def __init__(self, symbols: list[Symbol], map_sha256: str, profile: BuildProfile) -> None:
         self.symbols = symbols
         self.sha256 = map_sha256
+        self.profile = profile
         self.by_address: dict[int, list[Symbol]] = defaultdict(list)
         self.by_name: dict[str, list[Symbol]] = defaultdict(list)
         for sym in symbols:
@@ -42,9 +41,10 @@ class SymbolMap:
         self.base = self.unique("_text").address
 
     def unique(self, name: str) -> Symbol:
-        matches = self.by_name[name]
+        resolved = self.profile.symbol_aliases.get(name, name)
+        matches = self.by_name[resolved]
         if len(matches) != 1:
-            raise ValueError(f"Expected a unique symbol for {name!r}, found {len(matches)}")
+            raise ValueError(f"Expected a unique symbol for {name!r} (resolved {resolved!r}), found {len(matches)}")
         return matches[0]
 
     def containing(self, address: int) -> Symbol:
@@ -67,29 +67,34 @@ class SymbolMap:
             )
 
 
-def decode_kallsyms(image: bytes | bytearray) -> SymbolMap:
-    """Decode and verify the embedded kallsyms table from a retail build 35808 dump."""
+def decode_kallsyms(image: bytes | bytearray, profile: BuildProfile | None = None) -> SymbolMap:
+    """Decode and verify the embedded kallsyms table from a supported retail dump."""
     if len(image) != KERNEL_IMAGE_SIZE or image[56:60] != b"ARM\x64":
         raise ValueError(
-            f"Expected a {KERNEL_IMAGE_SIZE:,}-byte build 35808 ARM64 kernel dump with ARMd magic"
+            f"Expected a {KERNEL_IMAGE_SIZE:,}-byte retail ARM64 kernel dump with ARMd magic"
         )
-    banner = f"Linux version {KERNEL_RELEASE} ".encode("ascii")
-    if banner not in image:
-        raise ValueError(f"Kernel dump does not contain release banner {KERNEL_RELEASE!r}")
-
-    base, count = unpack_from("<QI", image, RELATIVE_BASE_AT)
-    if base != IMAGE_BASE or count != EXPECTED_SYMBOL_COUNT:
+    detected = detect_kernel_profile(image)
+    if profile is not None and detected != profile:
         raise ValueError(
-            f"Unexpected kallsyms header: base={base:#x} count={count} "
-            f"(expected {IMAGE_BASE:#x} / {EXPECTED_SYMBOL_COUNT})"
+            f"Kernel dump release {detected.kernel_release!r} does not match expected {profile.kernel_release!r}"
+        )
+    profile = detected
+
+    rel_base_at = profile.kallsyms_relative_base_at
+    expected_count = profile.kallsyms_symbol_count
+    base, count = unpack_from("<QI", image, rel_base_at)
+    if base != IMAGE_BASE or count != expected_count:
+        raise ValueError(
+            f"Unexpected kallsyms header for build {profile.build_incremental}: "
+            f"base={base:#x} count={count} (expected {IMAGE_BASE:#x} / {expected_count})"
         )
 
-    offsets_at = (RELATIVE_BASE_AT - count * 4) & ~7
+    offsets_at = (rel_base_at - count * 4) & ~7
     offsets = unpack_from(f"<{count}I", image, offsets_at)
     if tuple(sorted(offsets)) != offsets or offsets[-1] >= len(image):
         raise ValueError("Unexpected kallsyms address ordering or range")
 
-    names_at = RELATIVE_BASE_AT + 16
+    names_at = rel_base_at + 16
     cursor = names_at
     encoded_names: list[bytes] = []
     expected_markers: list[int] = []
@@ -131,8 +136,9 @@ def decode_kallsyms(image: bytes | bytearray) -> SymbolMap:
         hasher.update(f"{addr:016x} {kind} {name}\n".encode("ascii"))
 
     digest = hasher.hexdigest()
-    if digest != STOCK_SYSTEM_MAP_SHA256:
+    if digest != profile.system_map_sha256:
         raise ValueError(
-            f"Decoded System.map SHA-256 mismatch: got {digest}, expected {STOCK_SYSTEM_MAP_SHA256}"
+            f"Decoded System.map SHA-256 mismatch for build {profile.build_incremental}: "
+            f"got {digest}, expected {profile.system_map_sha256}"
         )
-    return SymbolMap(symbols, digest)
+    return SymbolMap(symbols, digest, profile)

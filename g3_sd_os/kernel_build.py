@@ -14,12 +14,13 @@ from uuid import UUID
 
 from .cold_state import apply_cold_state
 from .constants import (
+    BuildProfile,
     INIT_OFFSET,
     INIT_SIZE,
     INIT_TEXT_SIZE,
     KERNEL_IMAGE_SIZE,
+    KERNEL_PHYS_START,
     RAMOOPS_ADDRESS,
-    STOCK_INIT_TEXT_SHA256,
 )
 from .kallsyms import SymbolMap, decode_kallsyms
 from .zig_tools import assemble_relocation_free
@@ -27,9 +28,8 @@ from .zig_tools import assemble_relocation_free
 
 ASM_DIR = Path(__file__).with_name("asm")
 
-# Fixed unused zero-filled text padding regions in build 35808 (verified empty before patching)
+# Unused zero-filled text padding regions (verified empty before patching)
 ENTRY_GIC_OFFSET, ENTRY_GIC_END = 0x0005C0, 0x000680
-VIRTUAL_ENTRY_LITERAL = 0x009C72E8
 SD_SHUTDOWN_OFFSET, SD_SHUTDOWN_END = 0x009CC400, 0x009CC600
 VISUB_HOLD_OFFSET, VISUB_HOLD_END = 0x009CC600, 0x009CC900
 MCTF_CLK_OFFSET, MCTF_CLK_END = 0x009CC900, 0x009CCC00
@@ -38,13 +38,6 @@ FIRST_FAULT_OFFSET, FIRST_FAULT_END = 0x009CF300, 0x009CF800
 CAMERA_GUARD_OFFSET, CAMERA_GUARD_END = 0x009CF800, 0x009CF880
 
 FIRST_FAULT_RAM_OFFSET = 0xFF000
-
-PANEL_SHUTDOWN_ORIGINAL = bytes.fromhex(
-    "fd7bbda9c19900d0fd030091f35301a9f51300f933e040f9005440f97f0200eba0000054"
-    "f35341a9f51340f9fd7bc3a8c0035fd63432009075a2009194a22b91a04600d094e21291"
-    "00402491e10314aa82348152e30315aac0ab1694604a42b920feff34a04600d0e10314aa"
-    "e2348152e30315aa00402591b8ab1694e00313aabaffff977f4a02b9e7ffff17"
-)
 
 MCTF_CLOCKS = (
     "mctf_noc_mctf_axi_clk",
@@ -68,11 +61,25 @@ def _require_zero_pad(image: bytearray, start: int, end: int, symbols: SymbolMap
         raise ValueError(f"Expected zero-filled kernel text padding for {label} ({start:#x}..{end:#x})")
 
 
+def _add_x0_imm12(imm12: int) -> str:
+    return pack("<I", 0x91000000 | ((imm12 & 0xFFF) << 10)).hex()
+
+
+def _adrp_x0(pc: int, target: int) -> str:
+    delta = (target >> 12) - (pc >> 12)
+    immlo = delta & 0x3
+    immhi = (delta >> 2) & 0x7FFFF
+    return pack("<I", 0x90000000 | (immlo << 29) | (immhi << 5)).hex()
+
+
 def _patch_entry_gic_mask(image: bytearray, symbols: SymbolMap, zig: Path) -> dict:
     """Mask inherited GICv3 Group 1 delivery right after MMU enable before __primary_switched."""
     primary_switched = symbols.unique("__primary_switched").address
-    if unpack_from("<Q", image, VIRTUAL_ENTRY_LITERAL)[0] != primary_switched:
-        raise ValueError("Unexpected virtual entry literal in __primary_switch")
+    virtual_entry_literal = symbols.offset("__primary_switch") + 0x1C
+    if unpack_from("<Q", image, virtual_entry_literal)[0] != primary_switched:
+        raise ValueError(
+            f"Unexpected virtual entry literal in __primary_switch at {virtual_entry_literal:#x}"
+        )
     if any(image[ENTRY_GIC_OFFSET:ENTRY_GIC_END]):
         raise ValueError("Expected empty header padding for entry_gic_mask")
     code, labels = assemble_relocation_free(zig, ASM_DIR / "entry_gic_mask.S", ".text.entry_gic_mask")
@@ -84,8 +91,12 @@ def _patch_entry_gic_mask(image: bytearray, symbols: SymbolMap, zig: Path) -> di
         raise ValueError("Missing entry_gic_continue branch placeholder")
     code[cont:cont + 4] = arm64_branch(addr + cont, primary_switched)
     image[ENTRY_GIC_OFFSET:ENTRY_GIC_OFFSET + len(code)] = code
-    image[VIRTUAL_ENTRY_LITERAL:VIRTUAL_ENTRY_LITERAL + 8] = pack("<Q", addr)
-    return {"virtual_entry_literal": hex(VIRTUAL_ENTRY_LITERAL), "code_offset": hex(ENTRY_GIC_OFFSET), "bytes": len(code)}
+    image[virtual_entry_literal:virtual_entry_literal + 8] = pack("<Q", addr)
+    return {
+        "virtual_entry_literal": hex(virtual_entry_literal),
+        "code_offset": hex(ENTRY_GIC_OFFSET),
+        "bytes": len(code),
+    }
 
 
 def _patch_skip_first_timestamp(image: bytearray, symbols: SymbolMap) -> dict:
@@ -110,16 +121,22 @@ def _patch_emmc_tuning_save_guard(image: bytearray, symbols: SymbolMap) -> dict:
 
 def _patch_panel_shutdown_guard(image: bytearray, symbols: SymbolMap) -> dict:
     """Add NULL guard to gls_panel_platform_shutdown."""
-    off = symbols.offset("gls_panel_platform_shutdown")
-    if bytes(image[off:off + len(PANEL_SHUTDOWN_ORIGINAL)]) != PANEL_SHUTDOWN_ORIGINAL:
-        raise ValueError("gls_panel_platform_shutdown does not match build 35808 witness")
+    fn = "gls_panel_platform_shutdown"
+    symbols.check_instructions(
+        image, fn, 0x0,
+        "fd7bbda9c19900d0fd030091f35301a9f51300f933e040f9005440f97f0200eba0000054"
+        "f35341a9f51340f9fd7bc3a8c0035fd6",
+    )
+    symbols.check_instructions(image, fn, 0x3C, "94a22b91")
+    symbols.check_instructions(image, fn, 0x44, "94e21291")
+    off = symbols.offset(fn)
     edits = {
         0x3C: bytes.fromhex("53ffffb4"),  # cbz x19, shutdown+0x24
         0x44: bytes.fromhex("94823e91"),  # add x20, x20, #0xfa0
     }
     for rel, new in edits.items():
         image[off + rel:off + rel + len(new)] = new
-    return {"function": "gls_panel_platform_shutdown", "edits": {hex(off + k): v.hex() for k, v in edits.items()}}
+    return {"function": fn, "edits": {hex(off + k): v.hex() for k, v in edits.items()}}
 
 
 def _patch_ramoops_panic(image: bytearray, symbols: SymbolMap, zig: Path) -> dict:
@@ -285,6 +302,13 @@ def _patch_sd_root_shutdown(image: bytearray, symbols: SymbolMap, zig: Path, roo
         raise ValueError("Expected empty sd_root_uuid slot")
     code[uuid_off:uuid_off + 16] = root_uuid.bytes
 
+    subtree_off = labels["sd_root_subtree"]
+    default_subtree = b".g3-android-35808\0"
+    target_subtree = symbols.profile.subtree_name.encode("ascii") + b"\0"
+    if len(target_subtree) != len(default_subtree) or bytes(code[subtree_off:subtree_off + len(default_subtree)]) != default_subtree:
+        raise ValueError("Unexpected sd_root_subtree slot in sd_root_shutdown.S")
+    code[subtree_off:subtree_off + len(target_subtree)] = target_subtree
+
     for name, call_off in (("kernel_restart", 0x54), ("kernel_halt", 0x30), ("kernel_power_off", 0x30)):
         site = symbols.unique(name).address + call_off
         symbols.check_instructions(image, name, call_off, arm64_branch(site, shutdown, link=True).hex())
@@ -297,12 +321,14 @@ def _patch_sd_root_shutdown(image: bytearray, symbols: SymbolMap, zig: Path, roo
 
 def _patch_visub_hold(image: bytearray, symbols: SymbolMap, zig: Path) -> dict:
     """Hold VISUB power domain across kexec until camera aggregate binds or delayed clock work runs."""
+    hardlink_bind = symbols.unique("hardlink_bind").address
+    hardlink_call = arm64_branch(hardlink_bind + 0x1C, symbols.unique("component_bind_all").address, link=True).hex()
     for name, off, expected in (
         ("pd_property_parse", 0x68, "62421b91"),
         ("pd_property_parse", 0x124, "a16740b90000a8523f00006be2179f1a010080d2e00313aa"),
         ("pd_property_parse", 0x2A8, "62a21b91"),
         ("pm_genpd_init", 0xD0, "77be02f9"),
-        ("hardlink_bind", 0x1C, "7e76f797f303002ac0000034"),
+        ("hardlink_bind", 0x1C, hardlink_call + "f303002ac0000034"),
         ("clk_disable_unused_init", 0x10, "037d80d2"),
         ("genpd_power_off_unused", 0x50, "73ba45f973e214d161e2149162021691df0201eb80008052"),
         ("genpd_power_off_work_fn", 0xC, "130016d1017840f9e00313aa210040f920003fd6"),
@@ -359,18 +385,39 @@ def _patch_visub_hold(image: bytearray, symbols: SymbolMap, zig: Path) -> dict:
 
 def _patch_mctf_clocks(image: bytearray, symbols: SymbolMap, zig: Path) -> dict:
     """Clock the five stock MCTF gates around SCMI power-domain transitions."""
+    pd_parse = symbols.unique("pd_property_parse").address
+    power_off = symbols.unique("scmi_pd_power_off").address
+    power_on = symbols.unique("scmi_pd_power_on").address
+    pd_assign = (
+        _add_x0_imm12(power_off)
+        + "60f602f9"
+        + _adrp_x0(pd_parse + 0xC0, power_on)
+        + "22008052"
+        + _add_x0_imm12(power_on)
+        + "60fa02f9"
+    )
+    clk_prep_bl = arm64_branch(
+        symbols.unique("clk_bulk_prepare").address + 0x30,
+        symbols.unique("clk_prepare").address,
+        link=True,
+    ).hex()
+    clk_en_bl = arm64_branch(
+        symbols.unique("clk_bulk_enable").address + 0x30,
+        symbols.unique("clk_enable").address,
+        link=True,
+    ).hex()
     for name, off, expected in (
         ("pd_property_parse", 0x68, "62421b91"),
-        ("pd_property_parse", 0xB8, "0000229160f602f9000000b02200805200c0339160fa02f9"),
+        ("pd_property_parse", 0xB8, pd_assign),
         ("pd_property_parse", 0x2A8, "62a21b91"),
         ("clk_bulk_put", 0x20, "800640f9"),
-        ("clk_bulk_prepare", 0x2C, "800640f941100094"),
-        ("clk_bulk_enable", 0x2C, "800640f9b5080094"),
+        ("clk_bulk_prepare", 0x2C, "800640f9" + clk_prep_bl),
+        ("clk_bulk_enable", 0x2C, "800640f9" + clk_en_bl),
     ):
         symbols.check_instructions(image, name, off, expected)
     _require_zero_pad(image, MCTF_CLK_OFFSET, MCTF_CLK_END, symbols, "sd_mctf_clocks")
     if symbols.by_name.get("of_node_put") or symbols.by_name.get("of_node_get"):
-        raise ValueError("Expected static build 35808 OF tree")
+        raise ValueError("Expected static retail OF tree")
 
     code, labels = assemble_relocation_free(zig, ASM_DIR / "sd_mctf_clocks.S", ".text.sd_mctf_clocks")
     if len(code) > MCTF_CLK_END - MCTF_CLK_OFFSET or labels["sd_mctf_register"] != 0:
@@ -411,21 +458,24 @@ def build_kernel_image(
     root_uuid: UUID,
     attempt: str,
     zig: Path,
+    profile: BuildProfile | None = None,
 ) -> tuple[bytes, SymbolMap, dict]:
-    """Assemble and patch a complete build 35808 SD OS kernel Image in one pass."""
+    """Assemble and patch a complete retail SD OS kernel Image in one pass."""
     if len(warm_kernel) != KERNEL_IMAGE_SIZE:
         raise ValueError(f"Expected {KERNEL_IMAGE_SIZE:,}-byte warm kernel dump, got {len(warm_kernel):,}")
     if len(init_capture) != INIT_SIZE:
         raise ValueError(f"Expected {INIT_SIZE:,}-byte .init capture, got {len(init_capture):,}")
 
+    symbols = decode_kallsyms(warm_kernel, profile=profile)
+    profile = symbols.profile
+
     init_text_sha = sha256(init_capture[:INIT_TEXT_SIZE]).hexdigest()
-    if init_text_sha != STOCK_INIT_TEXT_SHA256:
+    if init_text_sha != profile.init_text_sha256:
         raise ValueError(
-            f"Captured .init.text SHA-256 mismatch: got {init_text_sha}, expected {STOCK_INIT_TEXT_SHA256}. "
+            f"Captured .init.text SHA-256 mismatch for build {profile.build_incremental}: "
+            f"got {init_text_sha}, expected {profile.init_text_sha256}. "
             "The .init capture may have occurred after free_initmem() wiped the init pages."
         )
-
-    symbols = decode_kallsyms(warm_kernel)
 
     # 1. Splice user's pre-free 576 KiB .init capture into user's warm kernel dump
     image = bytearray(warm_kernel)
@@ -450,6 +500,8 @@ def build_kernel_image(
 
     result = bytes(image)
     report = {
+        "build": profile.build_incremental,
+        "kernel_release": profile.kernel_release,
         "image_bytes": len(result),
         "image_sha256": sha256(result).hexdigest(),
         "system_map_sha256": symbols.sha256,
