@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # Standalone card-present SD OS kexec handoff script (installed at /vendor/g3_sd_boot/autoboot.sh).
-# Runs on stock build 35808 after autoboot verifies card presence, Back-cancel grace window,
+# Runs on stock build 35808 or 38460 after autoboot verifies card presence, Back-cancel grace window,
 # and session SELinux permissive.
 set -u
 

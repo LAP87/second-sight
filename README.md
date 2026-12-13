@@ -14,10 +14,11 @@ Clean-room SD card operating system builder for the **DJI Goggles 3** (retail fi
 ## What this builds
 
 A self-contained base SD card OS that boots via `kexec` automatically whenever your provisioned SD card is inserted (tap or hold the **Back** button once the stock wallpaper appears to cancel and stay on stock), or optionally from the **Natartos More menu**, leaving internal eMMC untouched and disabled in the incoming device tree:
-- Stock UI, Real View, and normal service graph for your firmware (`35808` or `38460`, with `dji_upgrade`, `dji_sec`, and `dji_amt` excluded).
+- Stock UI, **Real View** (enter & exit), and the full normal service graph for your firmware (`35808` or `38460`), including `interconnect_service` (via dynamically forwarded read-only stock hardware/identity bootargs), while keeping `dji_upgrade`, `dji_sec`, and `dji_amt` excluded.
+- Working **OP-TEE + `tee-supplicant` + DSP 0/1** firmware loading across `kexec` via an ARM64 SHM-cache drain shim (`sd_optee_drain`), so `ss_dsp_manager` and Real View work unmodified without enabling `dji_sec`/`dji_amt` or touching internal eMMC.
 - Dedicated `G3ROOT` (ext4), `G3VENDOR` (ext4), and shared `G3VIDEO` (exFAT) DVR storage.
 - Unauthenticated root ADB (`G3SDADB`) over USB for your own mods and development.
-- Clean read-only ext4 root remount on shutdown/reboot, VISUB/MCTF camera power sequencing, and internal eMMC write guards.
+- Pre-`kexec` hardware quiescing (camera `VISUB`/`MCTF`, wireless mic DMA, SDR UART DMA, display VOPs, and `f5f0f000.ddr_trace` / `sys_perf_log` DMA), clean read-only ext4 root remount on shutdown/reboot, and internal eMMC write guards.
 
 ## Prerequisites
 
