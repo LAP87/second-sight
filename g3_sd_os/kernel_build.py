@@ -36,6 +36,7 @@ MCTF_CLK_OFFSET, MCTF_CLK_END = 0x009CC900, 0x009CCC00
 RAMOOPS_PANIC_OFFSET, RAMOOPS_PANIC_END = 0x009CEF80, 0x009CF000
 FIRST_FAULT_OFFSET, FIRST_FAULT_END = 0x009CF300, 0x009CF800
 CAMERA_GUARD_OFFSET, CAMERA_GUARD_END = 0x009CF800, 0x009CF880
+OPTEE_DRAIN_OFFSET, OPTEE_DRAIN_END = 0x009CF880, 0x009CF980
 
 FIRST_FAULT_RAM_OFFSET = 0xFF000
 
@@ -452,6 +453,41 @@ def _patch_mctf_clocks(image: bytearray, symbols: SymbolMap, zig: Path) -> dict:
     return {"code_offset": hex(MCTF_CLK_OFFSET), "bytes": len(code), "clocks": list(MCTF_CLOCKS)}
 
 
+def _patch_optee_shm_drain(image: bytearray, symbols: SymbolMap, zig: Path) -> dict:
+    """Drain stale OP-TEE SHM cache entries across kexec before optee_enable_shm_cache()."""
+    init_fn = "optee_driver_init"
+    enable_fn = "optee_enable_shm_cache"
+    disable_fn = "optee_disable_shm_cache"
+    site_off = 0x374
+    site_va = symbols.unique(init_fn).address + site_off
+    enable_va = symbols.unique(enable_fn).address
+
+    # Verify optee_driver_init+0x374 calls optee_enable_shm_cache and confirm
+    # optee->invoke_fn (+0x10) and OPTEE_SMC_DISABLE_SHM_CACHE (0xb200000a).
+    symbols.check_instructions(image, init_fn, site_off, arm64_branch(site_va, enable_va, link=True).hex())
+    symbols.check_instructions(image, enable_fn, 0x90, "880a40f9")
+    symbols.check_instructions(image, disable_fn, 0x4C, "a80a40f9400180d20040b6f2")
+    _require_zero_pad(image, OPTEE_DRAIN_OFFSET, OPTEE_DRAIN_END, symbols, "sd_optee_drain")
+
+    code, labels = assemble_relocation_free(zig, ASM_DIR / "sd_optee_drain.S", ".text.sd_optee_drain")
+    if len(code) > OPTEE_DRAIN_END - OPTEE_DRAIN_OFFSET or labels["sd_optee_drain"] != 0:
+        raise ValueError("Unexpected sd_optee_drain layout")
+
+    base_va = symbols.base + OPTEE_DRAIN_OFFSET
+    tail = labels["sd_optee_tail_enable"]
+    if code[tail:tail + 4] != bytes(4):
+        raise ValueError("Missing sd_optee_tail_enable placeholder")
+    code[tail:tail + 4] = arm64_branch(base_va + tail, enable_va, link=False)
+
+    image[OPTEE_DRAIN_OFFSET:OPTEE_DRAIN_OFFSET + len(code)] = code
+    image[site_va - symbols.base:site_va - symbols.base + 4] = arm64_branch(site_va, base_va, link=True)
+    return {
+        "site": hex(site_va),
+        "code_offset": hex(OPTEE_DRAIN_OFFSET),
+        "bytes": len(code),
+    }
+
+
 def build_kernel_image(
     warm_kernel: bytes,
     init_capture: bytes,
@@ -496,6 +532,7 @@ def build_kernel_image(
         "sd_root_shutdown": _patch_sd_root_shutdown(image, symbols, zig, root_uuid),
         "sd_visub_hold": _patch_visub_hold(image, symbols, zig),
         "sd_mctf_clocks": _patch_mctf_clocks(image, symbols, zig),
+        "sd_optee_drain": _patch_optee_shm_drain(image, symbols, zig),
     }
 
     result = bytes(image)

@@ -285,6 +285,8 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
         "start upgrade_log",
         "start system_log",
         "setprop coredump_monitor.enable 1",
+        "wait /dev/teepriv0 3",
+        "start tee-supplicant",
     ]
     for action in product_actions:
         boot_actions.append(action)
@@ -328,9 +330,15 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
             acts = [*acts, "oneshot"]
         cfg[h] = acts
 
-    # Add core SD OS services (ueventd, watchdogd, unauthenticated root adbd matching stock)
+    # Add core SD OS services (ueventd, watchdogd, tee-supplicant, unauthenticated root adbd matching stock)
     cfg["service ueventd /sbin/ueventd"] = ["user root", "seclabel u:r:ueventd:s0", "disabled", "oneshot"]
     cfg["service watchdogd /sbin/watchdogd 2 6"] = ["user root", "seclabel u:r:watchdogd:s0", "disabled", "oneshot"]
+    cfg["service tee-supplicant /system/bin/tee-supplicant"] = [
+        "user root",
+        "group root",
+        "seclabel u:r:dji_services:s0",
+        "disabled",
+    ]
     cfg["service adbd /system/bin/adbd --root_seclabel=u:r:su:s0"] = ["class core", "seclabel u:r:adbd:s0", "disabled"]
     cfg["on g3-adb-prepare"] = [
         "ifup lo",

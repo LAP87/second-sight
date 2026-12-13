@@ -15,7 +15,7 @@ from .autoboot import install_autoboot, uninstall_autoboot
 from .capture_init import capture_init_region, restore_build_prop
 from .constants import KEXEC_MEM_MAX, KEXEC_MEM_MIN, STOCK_INIT_BIN_SHA256, SUPPORTED_BUILDS_DESC
 from .extract import extract_stock_inputs
-from .fdt import build_sd_dtb
+from .fdt import build_sd_dtb, extract_forwarded_bootargs
 from .initramfs import PROFILE_NAME, build_initramfs
 from .kernel_build import build_kernel_image
 from .launcher import build_launcher_package
@@ -78,13 +78,15 @@ def _cmd_build(args: argparse.Namespace) -> int:
     init_capture = (args.init_capture or (extracted / "kernel_init.bin")).resolve().read_bytes()
     stock_fdt = (extracted / "stock_live.dtb").read_bytes()
 
-    bootargs = (
-        f"rdinit=/init maxcpus=4 loglevel=8 initcall_debug g3_attempt={attempt} "
-        "initcall_blacklist=kpanic_init,dji_minidump_init,optee_driver_init "
-        "lsm=lockdown,yama,loadpin,safesetid,integrity,selinux enforcing=0 "
-        f"androidboot.selinux=permissive androidboot.init_rc=/{PROFILE_NAME} "
-        "panic=3 splashboot=zv900 androidboot.hardware=e3t"
-    )
+    forwarded = extract_forwarded_bootargs(stock_fdt)
+    bootargs = " ".join([
+        f"rdinit=/init maxcpus=4 loglevel=8 initcall_debug g3_attempt={attempt}",
+        "initcall_blacklist=kpanic_init,dji_minidump_init",
+        "lsm=lockdown,yama,loadpin,safesetid,integrity,selinux enforcing=0",
+        f"androidboot.selinux=permissive androidboot.init_rc=/{PROFILE_NAME}",
+        "panic=3 splashboot=zv900 androidboot.hardware=e3t",
+        *forwarded,
+    ])
 
     print("1/3 Building clean-room kernel Image ...")
     image, symbols, kernel_rep = build_kernel_image(warm_kernel, init_capture, root_uuid, attempt, zig)

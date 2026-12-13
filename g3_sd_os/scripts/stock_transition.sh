@@ -219,6 +219,37 @@ display_is_idle() {
             /sys/kernel/debug/clk/clk_summary)" = 4 ]
 }
 
+ddr_trace_dev=/sys/devices/platform/soc/f8100000.apb/f5f0f000.ddr_trace
+ddr_trace_status=$ddr_trace_dev/status
+
+report_ddr_trace() {
+    printf 'sys_perf_service=%s ddr_trace_status=%s\n' \
+        "$(getprop init.svc.sys_perf_log)" "$(read_power_state "$ddr_trace_status")"
+}
+
+ddr_trace_hw_is_idle() {
+    # DDR trace control register bit 2 reflects active hardware DMA tracing.
+    ddr_trace_ctrl=$(/system/xbin/busybox devmem 0xf5f0f000 32) || return 1
+    case "$ddr_trace_ctrl" in
+        0x*) ;;
+        *) return 1 ;;
+    esac
+    case "${ddr_trace_ctrl#0x}" in
+        ''|*[!0-9a-fA-F]*) return 1 ;;
+    esac
+    [ "$((ddr_trace_ctrl & 4))" = 0 ]
+}
+
+ddr_trace_is_idle() {
+    case "$(getprop init.svc.sys_perf_log)" in
+        ''|stopped) ;;
+        *) return 1 ;;
+    esac
+    ! pidof sys_perf_monitor >/dev/null &&
+        [ "$(read_power_state "$ddr_trace_status")" = DISABLE ] &&
+        ddr_trace_hw_is_idle
+}
+
 restore_services() {
     status=$?
     trap - EXIT
@@ -236,6 +267,11 @@ restore_services() {
         setprop dji.glasses_service 1 || status=1
         setprop dji.media_server 1 || status=1
         setprop dji.arhome_service 1 || status=1
+    fi
+    if [ "$restore_sys_perf" = 1 ]; then
+        setprop ctl.start sys_perf_log || status=1
+    elif [ "$restore_ddr_trace" = 1 ]; then
+        printf '1\n' > "$ddr_trace_status" || status=1
     fi
 
     for tick in 1 2 3 4 5 6 7 8; do
@@ -260,14 +296,24 @@ restore_services() {
             printf 'display_services=restored\n'
             restore_display=0
         fi
+        if [ "$restore_sys_perf" = 1 ] && [ "$(getprop init.svc.sys_perf_log)" = running ] &&
+            [ "$(read_power_state "$ddr_trace_status")" = ENABLE ]; then
+            printf 'sys_perf_service=restored\n'
+            restore_sys_perf=0
+        fi
+        if [ "$restore_ddr_trace" = 1 ] && [ "$(read_power_state "$ddr_trace_status")" = ENABLE ]; then
+            printf 'ddr_trace=restored\n'
+            restore_ddr_trace=0
+        fi
         [ "$restore_camera" = 0 ] && [ "$restore_camera_noc" = 0 ] && [ "$restore_mic" = 0 ] &&
-            [ "$restore_sdr_uart" = 0 ] && [ "$restore_display" = 0 ] && exit "$status"
+            [ "$restore_sdr_uart" = 0 ] && [ "$restore_display" = 0 ] &&
+            [ "$restore_sys_perf" = 0 ] && [ "$restore_ddr_trace" = 0 ] && exit "$status"
         sleep 1
     done
     # Return the interconnect to its original policy even if the camera failed to restart.
     [ "$restore_camera_noc" = 0 ] || release_camera_interconnect || status=1
-    printf 'Stock service restoration did not verify. Pending camera=%s camera_interconnect=%s wireless_mic=%s sdr_uart=%s display=%s\n' \
-        "$restore_camera" "$restore_camera_noc" "$restore_mic" "$restore_sdr_uart" "$restore_display" >&2
+    printf 'Stock service restoration did not verify. Pending camera=%s camera_interconnect=%s wireless_mic=%s sdr_uart=%s display=%s sys_perf=%s ddr_trace=%s\n' \
+        "$restore_camera" "$restore_camera_noc" "$restore_mic" "$restore_sdr_uart" "$restore_display" "$restore_sys_perf" "$restore_ddr_trace" >&2
     [ "$status" -ne 0 ] || status=1
     exit "$status"
 }
@@ -383,12 +429,45 @@ prepare_display() {
     fail 'The stock VOPs or LCDC clocks did not become idle.'
 }
 
+prepare_ddr_trace() {
+    [ -f "$ddr_trace_status" ] || fail 'The stock DDR trace device is unavailable.'
+    ddr_trace_is_idle && return 0
+    case "$(getprop init.svc.sys_perf_log)" in
+        ''|stopped) ;;
+        *)
+            restore_sys_perf=1
+            setprop ctl.stop sys_perf_log || fail 'Could not stop the stock system performance monitor.'
+            sys_perf_stopped=0
+            for tick in 1 2 3 4 5 6 7 8; do
+                if [ "$(getprop init.svc.sys_perf_log)" = stopped ] && ! pidof sys_perf_monitor >/dev/null; then
+                    sys_perf_stopped=1
+                    break
+                fi
+                sleep 1
+            done
+            [ "$sys_perf_stopped" = 1 ] || fail 'The stock system performance monitor is still running.'
+            ;;
+    esac
+    if [ "$(read_power_state "$ddr_trace_status")" != DISABLE ] || ! ddr_trace_hw_is_idle; then
+        [ "$restore_sys_perf" = 1 ] || restore_ddr_trace=1
+        printf '0\n' > "$ddr_trace_status" || fail 'Could not disable the stock DDR trace DMA engine.'
+        for tick in 1 2 3 4; do
+            ddr_trace_is_idle && return 0
+            sleep 1
+        done
+    fi
+    ddr_trace_is_idle && return 0
+    report_ddr_trace
+    fail 'The stock DDR trace DMA engine did not stop.'
+}
+
 check_sd_mounts
 report_state
 if [ "$mode" = report ]; then
     report_camera_power
     report_dma
     report_display
+    report_ddr_trace
     exit 0
 fi
 [ "$sd_mounts" = none ] || fail 'Finish stock card activity and unmount the SD card before preparing the handoff.'
@@ -404,6 +483,8 @@ restore_camera_noc=0
 restore_mic=0
 restore_sdr_uart=0
 restore_display=0
+restore_sys_perf=0
+restore_ddr_trace=0
 trap restore_services EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -412,6 +493,7 @@ prepare_camera
 prepare_mic
 prepare_sdr_uart
 prepare_display
+prepare_ddr_trace
 
 timeout -k 2 12 sync || fail 'Stock sync failed or timed out.'
 printf 'sync=complete\n'
@@ -420,6 +502,7 @@ check_sd_mounts
 report_camera_power
 report_dma
 report_display
+report_ddr_trace
 printf 'storage_preflight=complete\n'
 [ "$(cat /proc/sys/kernel/random/boot_id)" = "$cleanup_boot" ] ||
     fail 'Stock rebooted during storage preparation.'
@@ -431,6 +514,8 @@ sdr_uart_is_idle || fail 'SDR UART activity resumed during storage preparation.'
 printf 'sdr_uart_preflight=quiescent\n'
 display_is_idle || fail 'Display activity resumed during storage preparation.'
 printf 'display_preflight=quiescent\n'
+ddr_trace_is_idle || fail 'DDR trace activity resumed during storage preparation.'
+printf 'ddr_trace_preflight=quiescent\n'
 printf 'cleanup=complete\n'
 if [ "$#" -eq 0 ]; then
     trap - EXIT

@@ -32,6 +32,38 @@ MCTF_CLOCKS = {
     "mctf_top_hclk": 27,
 }
 
+# Read-only hardware and identity bootargs forwarded dynamically from the user's
+# stock /chosen/bootargs (never eMMC/slot/verity/SELinux/panic parameters).
+FORWARDED_BOOTARGS_KEYS = (
+    "mp_state",
+    "coherent_pool",
+    "chip_sn",
+    "board_sn",
+    "production_sn",
+    "androidboot.hw_version",
+    "androidboot.active",
+    "ps_thres",
+    "wifi_key",
+)
+
+
+def extract_forwarded_bootargs(stock_fdt: bytes) -> list[str]:
+    """Extract safe read-only hardware/identity key=value tokens from stock /chosen/bootargs."""
+    nodes = parse_fdt(stock_fdt)
+    raw = nodes.get("/chosen", {}).get("props", {}).get("bootargs", b"")
+    cmdline = raw.split(b"\0", 1)[0].decode("ascii", errors="strict")
+    allowed = set(FORWARDED_BOOTARGS_KEYS)
+    seen: set[str] = set()
+    forwarded: list[str] = []
+    for token in cmdline.split():
+        if "=" not in token:
+            continue
+        key, val = token.split("=", 1)
+        if key in allowed and key not in seen and val and all(33 <= ord(c) <= 126 and c not in "'\"\\;`" for c in val):
+            forwarded.append(f"{key}={val}")
+            seen.add(key)
+    return forwarded
+
 
 def parse_fdt(blob: bytes) -> dict[str, dict]:
     """Parse an FDT blob into a mapping of node path -> {'name': str, 'props': dict[str, bytes]}."""
