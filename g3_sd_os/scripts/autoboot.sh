@@ -128,5 +128,8 @@ unmount_stock_video
 loaded=1
 [ "$(cat /sys/kernel/kexec_loaded)" = 1 ] || fail 'The normal kexec slot did not confirm the load.'
 scan_sd
+# Re-check mounts right before handoff: large (e.g. 512 GB) exFAT G3VIDEO partitions can finish
+# mounting via stock vold during the ~5s kexec -l window after the initial unmount_stock_video.
+unmount_stock_video
 /system/bin/sh /vendor/g3_sd_boot/stock_transition.sh -- /system/bin/kexec -e || fail 'Cleanup or SD handoff failed.'
 fail 'kexec returned on stock.'
