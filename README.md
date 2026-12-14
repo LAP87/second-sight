@@ -106,7 +106,7 @@ second-sight install-autoboot work/sd-os-bundle --zig /path/to/zig
 **Everyday use (no laptop / no ADB required):**
 - **SD card inserted** → goggles automatically boot into the SD OS after a ~3s grace window.
 - **Press or hold the Back button once the stock wallpaper appears** (during the ~3s grace window before the screen goes dark for `kexec`; holding only during the early splash screen is too early) → cancels auto-boot and stays on 100% stock Enforcing.
-- **SD card removed** → stays on 100% stock Enforcing.
+- **Booted without the SD card** (always power off before removing or inserting the SD card; never hot-unplug while SD OS is running) → stays on 100% stock Enforcing.
 - **Remove completely at any time:** `second-sight uninstall-autoboot` (restores factory `/vendor/lib64/gps.default.so` byte-exact).
 
 *(Optional Natartos menu launcher instead of auto-boot: `second-sight install-launcher work/sd-os-bundle/natartos-launcher`, then select **Arm SD OS boot → Boot SD OS** in the Natartos More menu.)*

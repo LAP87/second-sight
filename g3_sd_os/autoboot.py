@@ -252,7 +252,7 @@ def install_autoboot(
             "Card-present auto-boot installed!\n"
             "  - SD card inserted -> automatically boots SD OS after ~3s grace window\n"
             "  - Press or hold Back button once the stock wallpaper appears (~3s grace window) -> cancels & stays on stock\n"
-            "  - SD card removed -> stays on 100% stock Enforcing\n"
+            "  - Booted without the SD card (power off before removing/inserting; never hot-unplug in SD OS) -> stays on 100% stock Enforcing\n"
             "  - Persistent disable without uninstall: touch /data/.g3_sd_boot_disabled"
         )
 

@@ -41,6 +41,7 @@ FORWARDED_BOOTARGS_KEYS = (
     "board_sn",
     "production_sn",
     "androidboot.hw_version",
+    "androidboot.mode",
     "androidboot.active",
     "ps_thres",
     "wifi_key",

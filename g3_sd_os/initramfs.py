@@ -279,6 +279,11 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
     boot_actions = [
         "start vendor.configstore-hal",
         "start netd",
+        "start usb_bulk_raw",
+        "start usb_bulk_raw_04",
+        "start usb_bulk_raw_05",
+        "start usb_bulk_raw_06",
+        "start usb_bulk_raw_01",
         *(f"insmod /system/lib/modules/{name}.ko {STOCK_MODULE_OPTIONS.get(name, '')}".rstrip() for name in STOCK_MODULES),
         "wait /dev/hantrodec 3",
         "start kernel_log",
@@ -289,8 +294,11 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
         "start tee-supplicant",
     ]
     for action in product_actions:
-        boot_actions.append(action)
         prop = action.split()[1]
+        if prop == "dji.glasses_service":
+            boot_actions.append("start sd_tinkerglass_boot")
+            continue
+        boot_actions.append(action)
         if prop == "dji.config_store":
             boot_actions.append("start dji_config_store")
         elif prop == "dji.blackbox_service_v2":
@@ -340,11 +348,37 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
         "disabled",
     ]
     cfg["service adbd /system/bin/adbd --root_seclabel=u:r:su:s0"] = ["class core", "seclabel u:r:adbd:s0", "disabled"]
+    for svc_name, svc_arg in (
+        ("usb_bulk_raw", ""),
+        ("usb_bulk_raw_04", " 4"),
+        ("usb_bulk_raw_05", " 5"),
+        ("usb_bulk_raw_06", " 6"),
+        ("usb_bulk_raw_01", " 1"),
+    ):
+        cfg[f"service {svc_name} /system/bin/usb_bulk_raw{svc_arg}"] = [
+            "class core",
+            "seclabel u:r:dji_services:s0",
+            "disabled",
+        ]
+    # Opt-in zero-bounce TinkerGlass boot handoff (replaces stock dji.glasses_service=1 trigger).
+    # Script is staged from verified initramfs to /cache/sd_tinkerglass_boot.sh on every boot.
+    cfg["service sd_tinkerglass_boot /system/bin/sh /cache/sd_tinkerglass_boot.sh"] = [
+        "user root",
+        "group root",
+        "seclabel u:r:dji_services:s0",
+        "disabled",
+        "oneshot",
+    ]
     cfg["on g3-adb-prepare"] = [
         "ifup lo",
         "mount configfs none /sys/kernel/config",
         "mkdir /dev/usb-ffs 0755 root root",
         "mkdir /dev/usb-ffs/adb 0770 shell shell",
+        "mkdir /dev/usb-ffs/bulk 0770 root root",
+        "mkdir /dev/usb-ffs/bulk4 0770 root root",
+        "mkdir /dev/usb-ffs/bulk5 0770 root root",
+        "mkdir /dev/usb-ffs/bulk6 0770 root root",
+        "mkdir /dev/usb-ffs/bulk1 0770 root root",
         "mkdir /sys/kernel/config/usb_gadget/g1",
         "write /sys/kernel/config/usb_gadget/g1/idVendor 0x2ca3",
         "write /sys/kernel/config/usb_gadget/g1/idProduct 0x0020",
@@ -355,17 +389,73 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
         "mkdir /sys/kernel/config/usb_gadget/g1/configs/c.1",
         "mkdir /sys/kernel/config/usb_gadget/g1/configs/c.1/strings/0x409",
         "write /sys/kernel/config/usb_gadget/g1/configs/c.1/strings/0x409/configuration adb",
+        "mkdir /sys/kernel/config/usb_gadget/g1/functions/rndis.0",
+        "mkdir /sys/kernel/config/usb_gadget/g1/functions/mass_storage.0",
+        "mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk",
+        "mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk4",
+        "mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk5",
+        "mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk6",
+        "mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk1",
         "mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.adb",
+        "mkdir /sys/kernel/config/usb_gadget/g1/functions/acm.0",
         "mount functionfs adb /dev/usb-ffs/adb mode=0777,uid=2000,gid=2000",
+        "mount functionfs bulk /dev/usb-ffs/bulk mode=0777,uid=2000,gid=2000",
+        "mount functionfs bulk4 /dev/usb-ffs/bulk4 mode=0777,uid=2000,gid=2000",
+        "mount functionfs bulk5 /dev/usb-ffs/bulk5 mode=0777,uid=2000,gid=2000",
+        "mount functionfs bulk6 /dev/usb-ffs/bulk6 mode=0777,uid=2000,gid=2000",
+        "mount functionfs bulk1 /dev/usb-ffs/bulk1 mode=0777,uid=2000,gid=2000",
         "setprop service.adb.tcp.port -1",
-        "trigger g3-adb-start",
+        "setprop sys.usb.config adb",
     ]
-    cfg["on g3-adb-start"] = ["start adbd"]
-    cfg["on property:sys.usb.ffs.ready=1"] = [
+    cfg["on property:sys.usb.config=none"] = [
+        'write /sys/kernel/config/usb_gadget/g1/UDC ""',
+        "stop adbd",
+        "rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f1",
+        "rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f2",
+        "rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f3",
+        "rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f4",
+        "rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f5",
+        "rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f6",
+        "rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f7",
+        "rm /sys/kernel/config/usb_gadget/g1/configs/c.1/f8",
+        "setprop sys.usb.state ${sys.usb.config}",
+    ]
+    cfg["on property:sys.usb.config=adb"] = [
+        "start adbd",
+        "wait /dev/usb-ffs/adb/ep2 5",
         "wait /sys/class/udc/f9100000.usb 5",
+        'write /sys/kernel/config/usb_gadget/g1/configs/c.1/strings/0x409/configuration "adb"',
         "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.adb /sys/kernel/config/usb_gadget/g1/configs/c.1/f1",
-        "write /sys/kernel/config/usb_gadget/g1/UDC f9100000.usb",
+        'write /sys/kernel/config/usb_gadget/g1/UDC "f9100000.usb"',
         "write /sys/class/typec_usb_0/typec_usb/otg_state 1",
+        "setprop sys.usb.state ${sys.usb.config}",
+    ]
+    cfg["on property:sys.usb.config=rndis,mass_storage,bulk,acm,adb"] = [
+        "start adbd",
+        "wait /dev/usb-ffs/adb/ep2 5",
+        'write /sys/kernel/config/usb_gadget/g1/configs/c.1/strings/0x409/configuration "rndis,mass_storage,bulk,acm,adb"',
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/rndis.0 /sys/kernel/config/usb_gadget/g1/configs/c.1/f1",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/mass_storage.0 /sys/kernel/config/usb_gadget/g1/configs/c.1/f2",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk /sys/kernel/config/usb_gadget/g1/configs/c.1/f3",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk4 /sys/kernel/config/usb_gadget/g1/configs/c.1/f4",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk5 /sys/kernel/config/usb_gadget/g1/configs/c.1/f5",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk6 /sys/kernel/config/usb_gadget/g1/configs/c.1/f6",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk1 /sys/kernel/config/usb_gadget/g1/configs/c.1/f7",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.adb /sys/kernel/config/usb_gadget/g1/configs/c.1/f8",
+        'write /sys/kernel/config/usb_gadget/g1/UDC "f9100000.usb"',
+        "setprop sys.usb.state ${sys.usb.config}",
+    ]
+    cfg["on property:sys.usb.config=rndis,mass_storage,bulk,acm"] = [
+        'write /sys/kernel/config/usb_gadget/g1/configs/c.1/strings/0x409/configuration "rndis,mass_storage,bulk,acm"',
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/rndis.0 /sys/kernel/config/usb_gadget/g1/configs/c.1/f1",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/mass_storage.0 /sys/kernel/config/usb_gadget/g1/configs/c.1/f2",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk /sys/kernel/config/usb_gadget/g1/configs/c.1/f3",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk4 /sys/kernel/config/usb_gadget/g1/configs/c.1/f4",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk5 /sys/kernel/config/usb_gadget/g1/configs/c.1/f5",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk6 /sys/kernel/config/usb_gadget/g1/configs/c.1/f6",
+        "symlink /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk1 /sys/kernel/config/usb_gadget/g1/configs/c.1/f7",
+        'write /sys/kernel/config/usb_gadget/g1/UDC "f9100000.usb"',
+        "setprop sys.usb.state ${sys.usb.config}",
     ]
 
     # Add remaining stock integration services
@@ -614,6 +704,10 @@ def build_initramfs(
         f'/bin/sd-mount clone /g3-dvr-init.rc "$target/{PROFILE_NAME}" '
         "|| restart_stock SD_DVR_INIT_MOUNT_FAILED\n"
         f'children="/{PROFILE_NAME} $children"\n'
+        '"$bb" cp /g3-tinkerglass-boot.sh "$target/cache/sd_tinkerglass_boot.sh" '
+        "|| restart_stock SD_TG_BOOT_INSTALL_FAILED\n"
+        '"$bb" chmod 0644 "$target/cache/sd_tinkerglass_boot.sh" '
+        "|| restart_stock SD_TG_BOOT_INSTALL_FAILED\n"
     ).encode("ascii")
     script = _replace_once(script, before_unmount, setup + before_unmount)
 
@@ -649,6 +743,12 @@ def build_initramfs(
         ("bin/sd-vendor-setup", 0o100644, (SCRIPTS_DIR / "sd_android_vendor.sh").read_bytes().replace(b"\r\n", b"\n"), (0, 0)),
         ("g3-dvr-storage.json", 0o100644, dvr_storage, (0, 0)),
         ("g3-dvr-init.rc", 0o100644, sd_init_rc, (0, 0)),
+        (
+            "g3-tinkerglass-boot.sh",
+            0o100644,
+            (SCRIPTS_DIR / "sd_tinkerglass_boot.sh").read_bytes().replace(b"\r\n", b"\n"),
+            (0, 0),
+        ),
     ]
 
     raw_cpio = b"".join(_newc_entry(i, n, m, d, dev) for i, (n, m, d, dev) in enumerate(entries, 1))
