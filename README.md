@@ -9,7 +9,7 @@ Clean-room SD card operating system builder for the **DJI Goggles 3** (retail fi
 > - **Use on your own hardware only, entirely at your own risk.** This software is provided **as-is, without warranty of any kind** (see [LICENSE](LICENSE)). Modifying your goggles may void your warranty or violate manufacturer terms of service.
 > - **Do not update past `01.00.1600` (build `38460`).** Newer DJI firmware releases are unsupported and may block ADB access; all commands fail-closed on any build other than `35808` (`01.00.1500`) or `38460` (`01.00.1600`).
 > - Second Sight does **not** bypass Secure Boot, firmware signing, flight-safety checks, NFZ restrictions, or RF regulatory limits.
-> - **Experimental status:** Bench-tested against retail builds `35808` (`01.00.1500`) and `38460` (`01.00.1600`), including Linux live extraction, pre-free `.init` capture, and offline 38460 bundle validation against verified stock artifacts. Linux passive USB probing is implemented (community testing welcome); macOS falls back to running Toolya directly. Always keep battery >= 25% and any aircraft powered off during setup and capture reboots.
+> - **Experimental status:** Bench-tested against retail builds `35808` (`01.00.1500`) and `38460` (`01.00.1600`), including Linux live extraction, pre-free `.init` capture, offline 38460 bundle validation against verified stock artifacts, and full 38460 SD-card provisioning/boot (see [Verification status](#verification-status)). Linux passive USB probing is implemented (community testing welcome); macOS falls back to running Toolya directly. Always keep battery >= 25% and any aircraft powered off during setup and capture reboots.
 
 ## What this builds
 
@@ -19,6 +19,16 @@ A self-contained base SD card OS that boots via `kexec` automatically whenever y
 - Dedicated `G3ROOT` (ext4), `G3VENDOR` (ext4), and shared `G3VIDEO` (exFAT) DVR storage.
 - Unauthenticated root ADB (`G3SDADB`) over USB for your own mods and development.
 - Pre-`kexec` hardware quiescing (camera `VISUB`/`MCTF`, wireless mic DMA, SDR UART DMA, display VOPs, and `f5f0f000.ddr_trace` / `sys_perf_log` DMA), clean read-only ext4 root remount on shutdown/reboot, and internal eMMC write guards.
+
+## Verification status
+
+Validated live on G3 `e3t_zv902` build `38460` (`01.00.1600`) on 2026-12-20 (proprietary stock inputs kept local, not committed):
+
+- **Stock extraction and capture-init:** 30,068,736-byte warm kernel and kallsyms extracted, stock file pins verified, and the one-shot 576 KiB pre-free `.init` capture completed (`.init.text` matched the 38460 profile). The first attempt hit `EBUSY` on `mount -o remount,ro /vendor` because `dji_sys` held a writable private mapping of `/vendor/lib64/libnavcore.so`; the `dji_sys` stop/restart remount fix in this branch made the capture and restore succeed. `/vendor` was restored byte-exact, remounted `ro`, and SELinux returned to Enforcing.
+- **Kernel reconstruction and offline bundle:** `build_kernel_image` passed all 11 patch/instruction witnesses and zero-pad guards against the real 38460 warm kernel + `.init` capture; the offline 38460 SD OS bundle built with Zig 0.15.2 (`Image`, `retail-ram.dtb`, `rootfs.cpio.gz`, `sdsvc.x` with `interconnect_service` and without `dji_upgrade`/`dji_sec`/`dji_amt`; manifest hashes matched).
+- **SD-card provisioning:** the existing SD-card content was backed up first; `format-sd` created `NATARTOS` 64 MiB FAT32, `G3ROOT` 6 GiB ext4, `G3VIDEO` exFAT remainder and `G3VENDOR` 512 MiB ext4 with the stock vendor UUID; `provision-sd` cloned stock `/system`, `/vendor`, `/init`, `/cali` and `/factory_data`; `install-autoboot` installed the card-present autoboot (GPS passthrough proxy + `/vendor/g3_sd_boot` + `/data/g3_sd_boot`).
+- **Live SD OS boot:** after reboot the G3 booted the SD OS as ADB serial `G3SDADB`, USB product `e3t_zv902`, root `u:r:su:s0`, SELinux Permissive, kernel `5.4.123-rt59-g4d0cc6697013-ab38460`, cmdline `rdinit=/init ... androidboot.init_rc=/sdsvc.x`. `/` mounted from `G3ROOT` (`ro`), `/data` was `rw`, `/vendor` from `G3VENDOR` (`ro`), `/mnt/media_rw/emulated` from `G3VIDEO` (~52 GiB), and the internal eMMC was disabled/absent. Stock services were running: `dji_sys`, `dji_glasses`, `dji_media_server`, camera, DSP, `interconnect_service` and `dji_sdrs_agent`.
+- **Automated tests:** `python3 -m pytest -q` -> **13 passed** (including profile/template/ADB transport selection and clean-room checks).
 
 ## Prerequisites
 
