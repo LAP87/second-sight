@@ -187,9 +187,75 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
             raise ValueError(f"Missing expected stock action in {event}")
         return actions
 
+    def stock_lines(event: str, prefixes: tuple[str, ...], *, required: tuple[str, ...] = ()) -> list[str]:
+        selected: list[str] = []
+        for line in stock_rc[event]:
+            if line.startswith(prefixes) and line not in selected:
+                selected.append(line)
+        for prefix in required:
+            if not any(line.startswith(prefix) for line in selected):
+                raise ValueError(f"Missing expected stock action {prefix!r} in {event}")
+        return selected
+
+    for line in ("write /proc/sys/vm/extra_free_kbytes 61440", "write /proc/sys/vm/min_free_kbytes 12288"):
+        if line not in board_init["on fs"]:
+            raise ValueError(f"Missing expected stock action {line!r} in init.e3t.rc on fs")
+
+    init_stock_prefixes = (
+        "sysclktz ",
+        "mount configfs none /config ",
+        "mkdir /mnt/runtime ",
+        "write /proc/sys/kernel/panic_on_oops ",
+        "write /proc/cpu/alignment ",
+        "write /proc/sys/kernel/sched_tunable_scaling ",
+        "write /proc/sys/kernel/sched_latency_ns ",
+        "write /proc/sys/kernel/sched_wakeup_granularity_ns ",
+        "write /proc/sys/kernel/randomize_va_space ",
+        "write /proc/sys/vm/mmap_min_addr ",
+        "write /proc/sys/net/ipv4/ping_group_range ",
+        "write /proc/sys/net/unix/max_dgram_qlen ",
+        "write /proc/sys/kernel/sched_rt_runtime_us ",
+        "write /proc/sys/kernel/sched_rt_period_us ",
+        "write /proc/sys/net/core/rmem_max",
+        "write /proc/sys/net/core/wmem_max",
+        "write /proc/sys/net/ipv4/fwmark_reflect ",
+        "write /proc/sys/net/ipv4/tcp_fwmark_accept ",
+        "write /proc/sys/net/ipv4/conf/all/accept_redirects ",
+        "chmod 0400 /proc/net/fib_trie",
+        "mkdir /dev/cpuctl",
+        "mount cgroup none /dev/cpuctl ",
+        "chown system system /dev/cpuctl",
+        "chmod 0666 /dev/cpuctl/tasks",
+        "write /dev/cpuctl/cpu.rt_period_us ",
+        "write /dev/cpuctl/cpu.rt_runtime_us ",
+        "mkdir /dev/cpuset",
+        "mount cpuset none /dev/cpuset ",
+        "copy /dev/cpuset/",
+        "chown system system /dev/cpuset",
+        "chmod 0775 /dev/cpuset/system-background",
+        "chmod 0664 /dev/cpuset",
+        "mkdir /dev/cg2_bpf",
+        "mount cgroup2 cg2_bpf /dev/cg2_bpf ",
+        "chown root root /dev/cg2_bpf",
+        "chmod 0600 /dev/cg2_bpf",
+        "mkdir /dev/fscklogs ",
+        "mount pstore pstore /sys/fs/pstore ",
+        "chown system log /sys/fs/pstore/",
+        "chmod 0440 /sys/fs/pstore/",
+        "symlink /proc/self/fd /dev/fd",
+        "export DOWNLOAD_CACHE ",
+        "setrlimit nice ",
+        "restorecon_recursive /mnt",
+    )
     cfg: dict[str, list[str]] = {
         "on early-init": [
             *devtmpfs_rc["on early-init"],
+            "write /sys/bus/platform/drivers/omc-v1/f8046000.omc/start 1",
+            "write /sys/bus/platform/drivers/omc-v1/f8046000.omc/time_interval 100",
+            'write /dev/kmsg "<3>enable omc"',
+            "mount cgroup none /acct nodev noexec nosuid cpuacct",
+            "mkdir /acct/uid",
+            "setrlimit 4 -1 -1",
             *stock_actions(
                 "on early-init",
                 "write /proc/1/oom_score_adj ",
@@ -200,6 +266,7 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
                 "write /proc/sys/net/unix/max_dgram_qlen ",
                 "start logd",
             ),
+            "symlink /sys/devices/platform/soc/soc:cam_clk_domain/camfreq /dev/camfreq",
             "chmod 01777 /tmp",
             "restorecon /tmp",
             "start ueventd",
@@ -211,15 +278,21 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
             *(line for line in environ_rc["on init"] if len(line.split()) == 3),
             "wait /dev/watchdog 3",
             "start watchdogd",
-            *stock_actions(
+            *stock_lines(
                 "on init",
-                "sysclktz ",
-                "mkdir /dev/cpuctl",
-                "mount cgroup none /dev/cpuctl ",
-                "mkdir /dev/cpuset",
-                "mount cpuset none /dev/cpuset ",
-                "copy /dev/cpuset/",
-                "symlink /proc/self/fd ",
+                init_stock_prefixes,
+                required=(
+                    "write /proc/sys/kernel/panic_on_oops 1",
+                    "write /proc/sys/vm/mmap_min_addr 32768",
+                    "mount configfs none /config ",
+                    "mount pstore pstore /sys/fs/pstore ",
+                    "mkdir /dev/cpuctl",
+                    "mount cgroup none /dev/cpuctl ",
+                    "mkdir /dev/cpuset",
+                    "mount cpuset none /dev/cpuset ",
+                    "symlink /proc/self/fd /dev/fd",
+                    "setrlimit nice 40 40",
+                ),
             ),
             "trigger g3-adb-prepare",
             "chmod 0666 /dev/ion",
@@ -228,7 +301,13 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
             f"restorecon {STORAGE_CONFIG}",
         ],
         "on late-init": list(stock_rc["on late-init"]),
-        "on late-fs": ["write /dev/.pre_mount_late_done 1"],
+        "on late-fs": [
+            "write /dev/.pre_mount_late_done 1",
+            "write /proc/sys/vm/extra_free_kbytes 61440",
+            "write /proc/sys/vm/min_free_kbytes 12288",
+            "setprop ro.crypto.fuse_sdcard false",
+            "chmod 0755 /sys/kernel/debug/tracing",
+        ],
         "on post-fs": stock_actions(
             "on post-fs",
             "load_system_props",
@@ -237,16 +316,32 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
             "chown system cache /cache",
             "chmod 0770 /cache",
             "restorecon_recursive /cache",
+            "chown root log /proc/vmallocinfo",
+            "chmod 0440 /proc/vmallocinfo",
+            "chown root log /proc/slabinfo",
+            "chmod 0440 /proc/slabinfo",
+            "chown root system /proc/kmsg",
+            "chmod 0440 /proc/kmsg",
+            "chown root system /proc/sysrq-trigger",
+            "chmod 0220 /proc/sysrq-trigger",
+            "chmod 0444 /sys/fs/selinux/policy",
         ),
         "on post-fs-data": [
-            *stock_actions(
+            *stock_lines(
                 "on post-fs-data",
-                "chown system system /data",
-                "chmod 0771 /data",
-                "restorecon /data",
-                "mkdir /data/misc ",
-                "mkdir /data/tombstones ",
-                "mkdir /data/anr ",
+                (
+                    "chown system system /data",
+                    "chmod 0771 /data",
+                    "restorecon /data",
+                    "mkdir /data/misc ",
+                    "mkdir /data/tombstones ",
+                    "mkdir /data/ota ",
+                    "mkdir /data/anr ",
+                    "mkdir /data/vendor/",
+                    "chmod 666 /data/vendor/",
+                    "chmod 660 /data/vendor/",
+                    "rm /data/vendor/gnss/",
+                ),
             ),
             "mkdir /blackbox/camera 0700 root root",
             "mkdir /blackbox/camera/log 0700 root root",
@@ -265,6 +360,10 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
 
     pfd = cfg["on post-fs-data"]
     pfd.insert(pfd.index("restorecon /data") + 1, "start vold")
+    # Stock product_config.sh / start_dji_system.sh runtime setup skipped by
+    # the generated init profile: zram swap, deferred initcalls, sysctl and
+    # sys_perf_monitor cap. Runs before the heavy media/radio services start.
+    pfd.append("start sd_boot_init")
 
     # Build on boot actions from verified stock product_config.sh
     expected_props = PRODUCT_PROPERTIES | set(profile.extra_product_properties)
@@ -276,7 +375,41 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
     if len(product_actions) != len(expected_props) or {l.split()[1] for l in product_actions} != expected_props:
         raise ValueError("Unexpected stock product_config.sh property sequence")
 
+    boot_stock_actions = stock_lines(
+        "on boot",
+        (
+            "chown ",
+            "chmod ",
+            "ifup lo",
+            "hostname localhost",
+            "domainname localdomain",
+            "write /proc/sys/net/core/xfrm_acq_expires ",
+            "write /proc/sys/vm/overcommit_memory ",
+            "write /proc/sys/vm/dirty_expire_centisecs ",
+            "write /proc/sys/vm/dirty_writeback_centisecs ",
+            "write /proc/sys/vm/dirty_background_ratio ",
+        ),
+        required=(
+            "write /proc/sys/vm/overcommit_memory 1",
+            "write /proc/sys/vm/dirty_background_ratio 5",
+        ),
+    )
+    module_actions = []
+    for name in STOCK_MODULES:
+        module_actions.append(
+            f"insmod /system/lib/modules/{name}.ko {STOCK_MODULE_OPTIONS.get(name, '')}".rstrip()
+        )
+        if name == "icc_chnl":
+            # Stock product_module_config() initializes ICC via /proc/driver/icc.
+            module_actions.extend([
+                'write /proc/driver/icc "send 3.0"',
+                'write /proc/driver/icc "log info"',
+            ])
     boot_actions = [
+        *boot_stock_actions,
+        "setprop usb.init 1",
+        "setprop ro.vendor.gnsschip marlin3lite",
+        "setprop ro.vendor.wcn.gpschip marlin3lite",
         "start vendor.configstore-hal",
         "start netd",
         "start usb_bulk_raw",
@@ -284,7 +417,7 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
         "start usb_bulk_raw_05",
         "start usb_bulk_raw_06",
         "start usb_bulk_raw_01",
-        *(f"insmod /system/lib/modules/{name}.ko {STOCK_MODULE_OPTIONS.get(name, '')}".rstrip() for name in STOCK_MODULES),
+        *module_actions,
         "wait /dev/hantrodec 3",
         "start kernel_log",
         "start upgrade_log",
@@ -334,8 +467,6 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
     for h, acts in services.items():
         if h.startswith("service servicemanager "):
             acts = [l for l in acts if l != "critical" and not l.startswith("onrestart ")]
-        if h.startswith("service dji_glasses "):
-            acts = [*acts, "oneshot"]
         cfg[h] = acts
 
     # Add core SD OS services (ueventd, watchdogd, tee-supplicant, unauthenticated root adbd matching stock)
@@ -363,6 +494,16 @@ def generate_sd_init_rc(extracted_dir: Path, profile: BuildProfile = PROFILE_358
     # Opt-in zero-bounce TinkerGlass boot handoff (replaces stock dji.glasses_service=1 trigger).
     # Script is staged from verified initramfs to /cache/sd_tinkerglass_boot.sh on every boot.
     cfg["service sd_tinkerglass_boot /system/bin/sh /cache/sd_tinkerglass_boot.sh"] = [
+        "user root",
+        "group root",
+        "seclabel u:r:dji_services:s0",
+        "disabled",
+        "oneshot",
+    ]
+    # Stock runtime setup skipped by the generated init profile: zram swap,
+    # deferred initcalls, stock sysctls and sys_perf_monitor CPU cap
+    # (product_config.sh / start_dji_system.sh). Runs before services start.
+    cfg["service sd_boot_init /system/bin/sh /cache/sd_boot_init.sh"] = [
         "user root",
         "group root",
         "seclabel u:r:dji_services:s0",
@@ -711,6 +852,10 @@ def build_initramfs(
         "|| restart_stock SD_TG_BOOT_INSTALL_FAILED\n"
         '"$bb" chmod 0644 "$target/cache/sd_tinkerglass_boot.sh" '
         "|| restart_stock SD_TG_BOOT_INSTALL_FAILED\n"
+        '"$bb" cp /g3-sd-boot-init.sh "$target/cache/sd_boot_init.sh" '
+        "|| restart_stock SD_BOOT_INIT_INSTALL_FAILED\n"
+        '"$bb" chmod 0644 "$target/cache/sd_boot_init.sh" '
+        "|| restart_stock SD_BOOT_INIT_INSTALL_FAILED\n"
     ).encode("ascii")
     script = _replace_once(script, before_unmount, setup + before_unmount)
 
@@ -752,6 +897,12 @@ def build_initramfs(
             (SCRIPTS_DIR / "sd_tinkerglass_boot.sh").read_bytes().replace(b"\r\n", b"\n"),
             (0, 0),
         ),
+        (
+            "g3-sd-boot-init.sh",
+            0o100644,
+            (SCRIPTS_DIR / "sd_boot_init.sh").read_bytes().replace(b"\r\n", b"\n"),
+            (0, 0),
+        ),
     ]
 
     raw_cpio = b"".join(_newc_entry(i, n, m, d, dev) for i, (n, m, d, dev) in enumerate(entries, 1))
@@ -774,6 +925,9 @@ def build_initramfs(
         "dvr_storage_sha256": sha256(dvr_storage).hexdigest(),
         "splash_source": splash_source,
         "splash_sha256": sha256(logo).hexdigest(),
+        "boot_init_script_sha256": sha256(
+            (SCRIPTS_DIR / "sd_boot_init.sh").read_bytes().replace(b"\r\n", b"\n")
+        ).hexdigest(),
         "module_count": len(selected_modules),
     }
     return archive, configs, meta

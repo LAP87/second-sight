@@ -394,6 +394,13 @@ prepare_sdr_uart() {
     sdr_uart_is_idle && return 0
     has_init_actions /init.rc dji.sdrs_agent_service dji_sdrs_agent ||
         fail 'Could not confirm the stock SDR agent lifecycle actions.'
+    # Camera/mic teardown can briefly race the SDR UART state; wait a short
+    # bounded window instead of aborting the handoff on the first sample.
+    for tick in 1 2 3 4 5 6 7 8; do
+        sdr_uart_is_running && break
+        [ "$tick" = 8 ] && break
+        sleep 1
+    done
     sdr_uart_is_running || fail 'Expected an active stock SDR UART DMA receiver.'
 
     restore_sdr_uart=1

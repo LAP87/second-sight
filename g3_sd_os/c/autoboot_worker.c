@@ -29,6 +29,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define BASE_DIR "/vendor/g3_sd_boot"
@@ -415,17 +416,49 @@ int main(void)
     close(evfd);
 
     log_line("G3_AUTOBOOT launching /vendor/g3_sd_boot/autoboot.sh");
-    int logfd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (logfd >= 0) {
-        dup2(logfd, 1);
-        dup2(logfd, 2);
-        close(logfd);
+    /* Fork and wait instead of exec: on a successful kexec the kernel takes
+     * over and this parent never returns, but on every failure (preflight,
+     * service restore, kexec error) the parent restores SELinux Enforcing.
+     * The old direct execve left stock permissive after a failed handoff. */
+    pid_t pid = fork();
+    if (pid < 0) {
+        log_line("G3_AUTOBOOT fail: fork autoboot.sh failed; restoring Enforcing");
+        restore_selinux_enforcing();
+        return 1;
+    }
+    if (pid == 0) {
+        int logfd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (logfd >= 0) {
+            dup2(logfd, 1);
+            dup2(logfd, 2);
+            close(logfd);
+        }
+        char *argv[] = { "/system/bin/sh", SCRIPT_PATH, NULL };
+        char *envp[] = { "PATH=/system/bin:/system/xbin:/sbin", NULL };
+        execve("/system/bin/sh", argv, envp);
+        _exit(127);
     }
 
-    char *argv[] = { "/system/bin/sh", SCRIPT_PATH, NULL };
-    char *envp[] = { "PATH=/system/bin:/system/xbin:/sbin", NULL };
-    execve("/system/bin/sh", argv, envp);
-    log_line("G3_AUTOBOOT fail: execve /system/bin/sh failed");
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            status = -1;
+            break;
+        }
+    }
+    char msg[160];
+    if (status >= 0 && WIFEXITED(status)) {
+        snprintf(msg, sizeof(msg),
+                 "G3_AUTOBOOT autoboot.sh exited status=%d; staying on stock and restoring Enforcing",
+                 WEXITSTATUS(status));
+    } else if (status >= 0 && WIFSIGNALED(status)) {
+        snprintf(msg, sizeof(msg),
+                 "G3_AUTOBOOT autoboot.sh killed by signal=%d; staying on stock and restoring Enforcing",
+                 WTERMSIG(status));
+    } else {
+        snprintf(msg, sizeof(msg), "G3_AUTOBOOT waitpid failed; staying on stock and restoring Enforcing");
+    }
+    log_line(msg);
     restore_selinux_enforcing();
-    return 1;
+    return 0;
 }
