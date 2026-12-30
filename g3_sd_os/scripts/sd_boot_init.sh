@@ -47,19 +47,14 @@ for dir in "$R/data/remote_cache" "$R/data/dji/cfg" "$R/cache/recovery" "$R/blac
     mkdir -p "$dir" 2>/dev/null || true
 done
 
-# Trigger the non-early deferred initcalls and release the 576 KiB .init
-# memory, as stock start_dji_system.sh does via platform_module_config().
-if [ -r "$R/proc/deferred_initcalls" ]; then
-    cat "$R/proc/deferred_initcalls" >/dev/null 2>&1 || true
-    log "triggered deferred initcalls"
-fi
-
+# Configure 150 MiB lz4 zram swap FIRST (before deferred initcalls) so swap
+# headroom is always enabled even if any deferred initcall is slow.
 # If an older SD kernel image booted with zram.num_devices=0, create zram0.
 if [ ! -d "$ZRAM_SYS" ] && [ -r "$ZRAM_CONTROL" ]; then
     cat "$ZRAM_CONTROL" >/dev/null 2>&1 || true
     for tick in 1 2 3 4 5; do
         [ -d "$ZRAM_SYS" ] && break
-        sleep 1
+        sleep "$TEST_SLEEP"
     done
 fi
 
@@ -119,6 +114,13 @@ else
             log "zram verification failed: $ZRAM_DEV not present in $SWAPS"
         fi
     fi
+fi
+
+# Trigger the non-early deferred initcalls and release the 576 KiB .init
+# memory, as stock start_dji_system.sh does via platform_module_config().
+if [ -r "$R/proc/deferred_initcalls" ]; then
+    cat "$R/proc/deferred_initcalls" >/dev/null 2>&1 || true
+    log "triggered deferred initcalls"
 fi
 
 # Stock product_misc_config(): hide ion debug stats overhead.

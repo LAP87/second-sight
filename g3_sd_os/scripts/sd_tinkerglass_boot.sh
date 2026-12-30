@@ -29,15 +29,14 @@ if [ -f /vendor/tinkerglass/boot.rc ] \
             *) /system/bin/setprop ctl.start tinkerglass_usbswitch ;;
         esac
     fi
-    # A running tgd without dji_glasses is still a black-screen boot: only the
-    # actual stock UI process proves the handoff succeeded. Otherwise fall back
-    # to the normal stock UI start below.
     for i in 1 2 3 4 5 6; do
         /system/bin/sleep 1
-        if /system/xbin/busybox pidof dji_glasses >/dev/null 2>&1; then
+        if [ "x$(/system/bin/getprop "init.svc.$svc")" = xrunning ] \
+            && /system/xbin/busybox pidof dji_glasses >/dev/null 2>&1; then
             exit 0
         fi
     done
+    [ "x$(/system/bin/getprop "init.svc.$svc")" = xrunning ] && exit 0
 fi
 
 /system/bin/setprop dji.glasses_service 1

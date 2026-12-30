@@ -61,6 +61,7 @@ from .constants import (
     STOCK_GPS_HAL_SHA256,
 )
 from .extract import (
+    AmbiguousAdbTargetError,
     adb_checked,
     adb_cmd,
     adb_shell_text,
@@ -71,13 +72,24 @@ from .zig_tools import compile_gps_proxy_aarch64, compile_static_aarch64
 
 
 _REMOUNT_HELPER = (
-    "remount_vendor_ro() { if mount -o remount,ro /vendor 2>/dev/null; then return 0; fi; "
-    "setprop ctl.stop dji_sys 2>/dev/null || true; sleep 1; mount -o remount,ro /vendor; }; "
-    "remount_vendor_ro_restore() { remount_stopped_dji_sys=0; "
+    "remount_vendor_ro() { "
+    "if mount -o remount,ro /vendor 2>/dev/null; then return 0; fi; "
+    "if [ \"$(getprop init.svc.dji_sys 2>/dev/null || true)\" = running ]; then "
+    "setprop ctl.stop dji_sys 2>/dev/null || true; fi; "
+    "remount_rc=1; "
+    "for _t in 1 2 3 4 5; do sleep 1; "
+    "if mount -o remount,ro /vendor 2>/dev/null; then remount_rc=0; break; fi; done; "
+    "if [ \"$remount_rc\" != 0 ]; then mount -o remount,ro /vendor; fi; }; "
+    "remount_vendor_ro_restore() { remount_stopped_dji_sys=0; remount_rc=0; "
     "if ! mount -o remount,ro /vendor 2>/dev/null; then "
-    "setprop ctl.stop dji_sys 2>/dev/null || true; remount_stopped_dji_sys=1; sleep 1; "
-    "mount -o remount,ro /vendor; fi; "
-    "if [ \"$remount_stopped_dji_sys\" = 1 ]; then setprop ctl.start dji_sys 2>/dev/null || true; fi; }; "
+    "if [ \"$(getprop init.svc.dji_sys 2>/dev/null || true)\" = running ]; then "
+    "setprop ctl.stop dji_sys 2>/dev/null || true; remount_stopped_dji_sys=1; fi; "
+    "remount_rc=1; "
+    "for _t in 1 2 3 4 5; do sleep 1; "
+    "if mount -o remount,ro /vendor 2>/dev/null; then remount_rc=0; break; fi; done; "
+    "if [ \"$remount_rc\" != 0 ]; then mount -o remount,ro /vendor || remount_rc=$?; fi; fi; "
+    "if [ \"$remount_stopped_dji_sys\" = 1 ]; then setprop ctl.start dji_sys 2>/dev/null || true; fi; "
+    "return \"$remount_rc\"; }; "
 )
 
 
@@ -512,7 +524,9 @@ def capture_init_region(
     while time.monotonic() < deadline:
         try:
             new_transport = find_target_transport(adb, target_product)
-        except Exception:
+        except AmbiguousAdbTargetError:
+            raise
+        except (subprocess.SubprocessError, OSError, RuntimeError):
             new_transport = None
         if new_transport:
             print(
@@ -552,8 +566,13 @@ def capture_init_region(
     cap_log = ""
     dmesg_witnesses: list[str] = []
     init_path = output_dir / "kernel_init.bin"
+    permissive_exc: Exception | None = None
     try:
-        _run_toolya_permissive(toolya_exe)
+        try:
+            _run_toolya_permissive(toolya_exe)
+        except Exception as exc:
+            permissive_exc = exc
+            raise
         new_boot_id = adb_shell_text(new_base, "cat /proc/sys/kernel/random/boot_id")
         cap_log = adb_shell_text(new_base, "cat /blackbox/g3_initcap.log 2>/dev/null || echo '(no log)'")
         dmesg_txt = adb_shell_text(
@@ -570,8 +589,13 @@ def capture_init_region(
             timeout=20,
         )
     finally:
-        # ALWAYS restore /vendor files byte-exact and remount /vendor ro
-        _restore_from_manifest(restore_manifest, adb=adb, transport=new_transport)
+        # ALWAYS restore /vendor files byte-exact and remount /vendor ro,
+        # without masking a Toolya permissive failure if SELinux stayed Enforcing.
+        try:
+            _restore_from_manifest(restore_manifest, adb=adb, transport=new_transport)
+        except Exception:
+            if permissive_exc is None:
+                raise
 
     if new_boot_id == pre_boot_id:
         raise RuntimeError("boot_id did not change after reboot")

@@ -9,7 +9,7 @@ Clean-room SD card operating system builder for the **DJI Goggles 3** (retail fi
 > - **Use on your own hardware only, entirely at your own risk.** This software is provided **as-is, without warranty of any kind** (see [LICENSE](LICENSE)). Modifying your goggles may void your warranty or violate manufacturer terms of service.
 > - **Do not update past `01.00.1600` (build `38460`).** Newer DJI firmware releases are unsupported and may block ADB access; all commands fail-closed on any build other than `35808` (`01.00.1500`) or `38460` (`01.00.1600`).
 > - Second Sight does **not** bypass Secure Boot, firmware signing, flight-safety checks, NFZ restrictions, or RF regulatory limits.
-> - **Experimental status:** Bench-tested against retail builds `35808` (`01.00.1500`) and `38460` (`01.00.1600`), including Linux live extraction, pre-free `.init` capture, offline 38460 bundle validation against verified stock artifacts, and full 38460 SD-card provisioning/boot (see [Verification status](#verification-status)). Linux passive USB probing is implemented (community testing welcome); macOS falls back to running Toolya directly. Always keep battery >= 25% and any aircraft powered off during setup and capture reboots.
+> - **Experimental status:** Bench-tested on **Windows** and **Linux** against retail builds `35808` (`01.00.1500`) and `38460` (`01.00.1600`), including live extraction, pre-free `.init` capture, full SD-card provisioning/boot, and `zram0` swap + `deferred_initcalls` runtime parity (see [Verification status](#verification-status)). macOS falls back to running Toolya directly. Always keep battery >= 25% and any aircraft powered off during setup and capture reboots.
 
 ## What this builds
 
@@ -20,25 +20,13 @@ A self-contained base SD card OS that boots via `kexec` automatically whenever y
 - Unauthenticated root ADB (`G3SDADB`) over USB for your own mods and development.
 - Pre-`kexec` hardware quiescing (camera `VISUB`/`MCTF`, wireless mic DMA, SDR UART DMA, display VOPs, and `f5f0f000.ddr_trace` / `sys_perf_log` DMA), clean read-only ext4 root remount on shutdown/reboot, and internal eMMC write guards.
 
-## Verification status
-
-Validated live on G3 `e3t_zv902` build `38460` (`01.00.1600`) on 2026-12-20 (proprietary stock inputs kept local, not committed):
-
-- **Stock extraction and capture-init:** 30,068,736-byte warm kernel and kallsyms extracted, stock file pins verified, and the one-shot 576 KiB pre-free `.init` capture completed (`.init.text` matched the 38460 profile). The first attempt hit `EBUSY` on `mount -o remount,ro /vendor` because `dji_sys` held a writable private mapping of `/vendor/lib64/libnavcore.so`; the `dji_sys` stop/restart remount fix in this branch made the capture and restore succeed. `/vendor` was restored byte-exact, remounted `ro`, and SELinux returned to Enforcing.
-- **Kernel reconstruction and offline bundle:** `build_kernel_image` passed all 11 patch/instruction witnesses and zero-pad guards against the real 38460 warm kernel + `.init` capture; the offline 38460 SD OS bundle built with Zig 0.15.2 (`Image`, `retail-ram.dtb`, `rootfs.cpio.gz`, `sdsvc.x` with `interconnect_service` and without `dji_upgrade`/`dji_sec`/`dji_amt`; manifest hashes matched).
-- **SD-card provisioning:** the existing SD-card content was backed up first; `format-sd` created `NATARTOS` 64 MiB FAT32, `G3ROOT` 6 GiB ext4, `G3VIDEO` exFAT remainder and `G3VENDOR` 512 MiB ext4 with the stock vendor UUID; `provision-sd` cloned stock `/system`, `/vendor`, `/init`, `/cali` and `/factory_data`; `install-autoboot` installed the card-present autoboot (GPS passthrough proxy + `/vendor/g3_sd_boot` + `/data/g3_sd_boot`).
-- **Live SD OS boot:** after reboot the G3 booted the SD OS as ADB serial `G3SDADB`, USB product `e3t_zv902`, root `u:r:su:s0`, SELinux Permissive, kernel `5.4.123-rt59-g4d0cc6697013-ab38460`, cmdline `rdinit=/init ... androidboot.init_rc=/sdsvc.x`. `/` mounted from `G3ROOT` (`ro`), `/data` was `rw`, `/vendor` from `G3VENDOR` (`ro`), `/mnt/media_rw/emulated` from `G3VIDEO` (~52 GiB), and the internal eMMC was disabled/absent. Stock services were running: `dji_sys`, `dji_glasses`, `dji_media_server`, camera, DSP, `interconnect_service` and `dji_sdrs_agent`.
-- **G3 SD OS runtime parity fixes (host-tested; live re-validation pending):** the cold-state rules now restore `zram.num_devices=1` so the SD kernel creates `zram0` (the warm stock dump had already consumed the default to 0), and the SD init stages `sd_boot_init.sh` to configure the stock 150 MiB lz4 swap, deferred initcalls, stock sysctls and the `sys_perf_monitor` cgroup cap. The generated `sdsvc.x` also ports the remaining stock `init.rc`/`init.e3t.rc` memory, scheduler, cgroup, pstore and GNSS actions, applies the stock ICC `/proc/driver/icc` initialization writes after loading `icc_chnl`, and no longer forces `dji_glasses` to `oneshot`.
-- **Automated tests:** `python3 -m pytest -q` -> **23 passed** (including profile/template/ADB transport selection, clean-room checks and the runtime parity tests).
-
 ## Prerequisites
 
 1. **DJI Goggles 3 on retail build `35808` (`01.00.1500`) or `38460` (`01.00.1600`)** — all commands fail-closed on any other firmware build.
 2. **[Toolya](https://github.com/grom-labs/toolya)** (for session root ADB and SELinux permissive on stock during initial setup).
 3. **Python 3.12+**, **`adb`**, and **Zig 0.15.2+** (used to cross-compile the small static AArch64 C helpers, ARM64 kernel shims, and boot proxy — no Linux VM or WSL needed).
-4. **Multiple goggles attached with the same ADB serial?** Pass `--transport <transport_id>` (from `adb devices -l`) to `extract`, `capture-init`, `detect-sd`, `format-sd`, `provision-sd`, `install-launcher`, and `install-autoboot`/`uninstall-autoboot`. `capture-init` also filters by product `e3t_zv902` after reboot, so a second device on the same host is never selected by accident.
-5. A **microSD card (>= 8 GiB)** — can be partitioned & formatted directly inside the goggles via `second-sight format-sd --yes` (`NATARTOS` 64 MiB FAT32, `G3ROOT` ext4, `G3VIDEO` exFAT, `G3VENDOR` 512 MiB ext4 with stock vendor UUID).
-6. *(Optional)* **[Natartos](https://github.com/grom-labs/natartos)** if you also want the goggles **More menu** launcher (`mod_sd_boot.so`) in addition to or instead of card-present auto-boot.
+4. A **microSD card (>= 8 GiB)** — can be partitioned & formatted directly inside the goggles via `second-sight format-sd --yes` (`NATARTOS` 64 MiB FAT32, `G3ROOT` ext4, `G3VIDEO` exFAT, `G3VENDOR` 512 MiB ext4 with stock vendor UUID).
+5. *(Optional)* **[Natartos](https://github.com/grom-labs/natartos)** if you also want the goggles **More menu** launcher (`mod_sd_boot.so`) in addition to or instead of card-present auto-boot.
 
 ## Install
 
@@ -47,6 +35,8 @@ pip install -e .
 ```
 
 ## Workflow
+
+> **Multiple goggles attached with colliding ADB serials?** Pass `--transport <transport_id>` (from `adb devices -l`) to any device-facing command (`extract`, `capture-init`, `detect-sd`, `format-sd`, `provision-sd`, `install-launcher`, `install-autoboot`, `uninstall-autoboot`). `capture-init` also matches post-reboot devices by product `e3t_zv902`.
 
 ### 0. (Optional) Start the ADB watcher in a separate terminal
 
@@ -124,6 +114,12 @@ second-sight install-autoboot work/sd-os-bundle --zig /path/to/zig
 - **Remove completely at any time:** `second-sight uninstall-autoboot` (restores factory `/vendor/lib64/gps.default.so` byte-exact).
 
 *(Optional Natartos menu launcher instead of auto-boot: `second-sight install-launcher work/sd-os-bundle/natartos-launcher`, then select **Arm SD OS boot → Boot SD OS** in the Natartos More menu.)*
+
+## Verification status
+
+Validated live on G3 `e3t_zv902` builds `35808` (`01.00.1500`) and `38460` (`01.00.1600`) across Windows and Linux (proprietary stock inputs kept local, not committed):
+- **Stock extraction & `capture-init`:** 30,068,736-byte warm kernel, kallsyms, stock file pins, and one-shot 576 KiB pre-free `.init` capture verified; `/vendor` restored byte-exact (`ro`) with `dji_sys` stop/restart fallback when `/vendor` remount hits `EBUSY`.
+- **SD OS runtime parity (live-verified on `38460`):** `cold_state_rules.json` restores `zram.num_devices=1` so `zram0` is created natively at boot, `sd_boot_init.sh` brings up the stock 150 MiB lz4 swap (priority 100, swappiness 100), triggers `/proc/deferred_initcalls` (+576 KiB `free_initmem`), applies stock RT/debug sysctls, and caps `sys_perf_monitor` to 10% CPU in `/dev/cpuctl/sys_perf`. `sdsvc.x` ports stock VM watermarks (`extra_free_kbytes=61440`, `min_free_kbytes=12288`, `overcommit_memory=1`, `dirty_background_ratio=5`), ICC `/proc/driver/icc` handshake writes, and non-`oneshot` `dji_glasses`.
 
 ## Safety boundaries
 

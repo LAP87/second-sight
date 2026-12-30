@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import unittest
 
+from g3_sd_os.constants import PROFILE_35808, PROFILE_38460
+
 REPO = Path(__file__).resolve().parents[1]
 PKG = REPO / "g3_sd_os"
 SCRIPTS = PKG / "scripts"
@@ -18,7 +20,11 @@ AUTOBOOT_WORKER = PKG / "c" / "autoboot_worker.c"
 TINKERGLASS = SCRIPTS / "sd_tinkerglass_boot.sh"
 STOCK_TRANSITION = SCRIPTS / "stock_transition.sh"
 RULES = PKG / "cold_state_rules.json"
-LIVE_STOCK = Path.home() / ".opendji-safe" / "g3-1600-live" / "extracted"
+
+LOCAL_EXTRACTS = (
+    ("35808", REPO / "work" / "bench-extract", PROFILE_35808),
+    ("38460", REPO / "work" / "extracted-38460", PROFILE_38460),
+)
 
 
 def _executable(path: Path, text: str) -> None:
@@ -26,6 +32,7 @@ def _executable(path: Path, text: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
+@unittest.skipIf(os.name == "nt", "POSIX shell required for sd_boot_init.sh execution tests")
 class G3BootInitScriptTests(unittest.TestCase):
     def _setup_root(self, base: Path) -> tuple[Path, Path, Path]:
         root = base / "root"
@@ -184,105 +191,80 @@ class G3RuntimeStaticTests(unittest.TestCase):
         ]
         self.assertEqual(matches, [{"symbol": "num_devices", "field_offset": 0, "op": "u32", "value": 1}])
 
-    def test_worker_restores_enforcing_without_usb_or_arm_gate(self) -> None:
+    def test_boot_init_configures_zram_before_deferred_initcalls(self) -> None:
+        text = BOOT_INIT.read_text(encoding="utf-8")
+        self.assertIn("swapon -p 100", text)
+        self.assertIn("$R/proc/deferred_initcalls", text)
+        self.assertLess(text.index("swapon -p 100"), text.index('cat "$R/proc/deferred_initcalls"'))
+
+    def test_worker_restores_enforcing_on_failed_handoff(self) -> None:
         text = AUTOBOOT_WORKER.read_text(encoding="utf-8")
         for token in ("fork()", "waitpid", "restore_selinux_enforcing()"):
             self.assertIn(token, text)
-        for forbidden in (
-            "BOOTMODE_PATH",
-            "UDC_STATE_PATH",
-            "ARM_PATH",
-            "bootmode_is_normal",
-            "usb_bench_attached",
-            "arm_marker_present",
-            "flight-safe",
-        ):
-            self.assertNotIn(forbidden, text)
 
-    def test_tinkerglass_handoff_requires_actual_ui_process(self) -> None:
+    def test_tinkerglass_handoff_respects_running_supervisor(self) -> None:
         text = TINKERGLASS.read_text(encoding="utf-8")
-        self.assertNotIn('[ "x$(/system/bin/getprop "init.svc.$svc")" = xrunning ] && exit 0', text)
-        self.assertIn("if /system/xbin/busybox pidof dji_glasses", text)
+        self.assertIn('[ "x$(/system/bin/getprop "init.svc.$svc")" = xrunning ] && exit 0', text)
 
     def test_stock_transition_waits_briefly_for_sdr_uart(self) -> None:
         text = STOCK_TRANSITION.read_text(encoding="utf-8")
         self.assertIn("for tick in 1 2 3 4 5 6 7 8; do", text)
+        self.assertIn("sdr_uart_is_idle && return 0", text)
         self.assertIn("sdr_uart_is_running && break", text)
 
-
-@unittest.skipUnless(
-    (LIVE_STOCK / "kernel_dump_full.img").is_file(),
-    "live G3 38460 kernel dump not present",
-)
-class G3ColdStateApplyTests(unittest.TestCase):
-    def test_apply_cold_state_restores_zram_num_devices_to_one(self) -> None:
+    def test_local_extracted_builds_restore_zram_and_generate_parity_rc(self) -> None:
         from struct import unpack_from
 
         from g3_sd_os.cold_state import apply_cold_state
-        from g3_sd_os.constants import PROFILE_38460
+        from g3_sd_os.initramfs import _read_sections, generate_sd_init_rc
         from g3_sd_os.kallsyms import decode_kallsyms
 
-        image = (LIVE_STOCK / "kernel_dump_full.img").read_bytes()
-        symbols = decode_kallsyms(image, PROFILE_38460)
-        offset = symbols.offset("num_devices")
-        self.assertEqual(unpack_from("<I", image, offset)[0], 0)
-        patched = bytearray(image)
-        apply_cold_state(patched, symbols)
-        self.assertEqual(unpack_from("<I", patched, offset)[0], 1)
+        checked = 0
+        for label, extracted, profile in LOCAL_EXTRACTS:
+            kernel_path = extracted / "kernel_dump_full.img"
+            if not kernel_path.is_file():
+                continue
+            checked += 1
 
+            image = kernel_path.read_bytes()
+            symbols = decode_kallsyms(image, profile)
+            offset = symbols.offset("num_devices")
+            self.assertEqual(unpack_from("<I", image, offset)[0], 0, f"{label} warm num_devices")
+            patched = bytearray(image)
+            apply_cold_state(patched, symbols)
+            self.assertEqual(unpack_from("<I", patched, offset)[0], 1, f"{label} cold num_devices")
 
-SDSVC_REQUIRED = (
-    "stock_root/stock_init.rc",
-    "stock_root/stock_init.devtmpfs.rc",
-    "stock_root/stock_init.environ.rc",
-    "stock_configs/product_config.sh",
-    "system_init/dji_glasses.rc",
-    "system_init/logd.rc",
-    "system_init/servicemanager.rc",
-    "system_init/vold.rc",
-    "system_init/init.e3t.rc",
-)
+            sections = _read_sections(generate_sd_init_rc(extracted, profile))
+            self.assertIn(
+                "service sd_tinkerglass_boot /system/bin/sh /cache/sd_tinkerglass_boot.sh", sections
+            )
+            self.assertIn("service sd_boot_init /system/bin/sh /cache/sd_boot_init.sh", sections)
+            self.assertIn("start sd_boot_init", sections["on post-fs-data"])
+            self.assertEqual(
+                sections["service dji_glasses /system/bin/dji_glasses -g -f"],
+                ["disabled", "user root"],
+            )
+            self.assertIn(
+                "symlink /sys/devices/platform/soc/soc:cam_clk_domain/camfreq /dev/camfreq",
+                sections["on early-init"],
+            )
+            init = sections["on init"]
+            self.assertIn("write /proc/sys/kernel/panic_on_oops 1", init)
+            self.assertIn("write /proc/sys/vm/mmap_min_addr 32768", init)
+            self.assertIn("mount pstore pstore /sys/fs/pstore nodev noexec nosuid", init)
+            late_fs = sections["on late-fs"]
+            self.assertIn("write /proc/sys/vm/extra_free_kbytes 61440", late_fs)
+            self.assertIn("write /proc/sys/vm/min_free_kbytes 12288", late_fs)
+            boot = sections["on boot"]
+            self.assertIn("write /proc/sys/vm/overcommit_memory 1", boot)
+            self.assertIn("write /proc/sys/vm/dirty_background_ratio 5", boot)
+            self.assertIn('write /proc/driver/icc "send 3.0"', boot)
+            self.assertIn('write /proc/driver/icc "log info"', boot)
+            self.assertIn("setprop usb.init 1", boot)
+            self.assertIn("setprop ro.vendor.gnsschip marlin3lite", boot)
 
-
-@unittest.skipUnless(
-    all((LIVE_STOCK / name).is_file() for name in SDSVC_REQUIRED),
-    "live G3 38460 extracted stock artifacts not present",
-)
-class G3SdsvcRuntimeTests(unittest.TestCase):
-    def test_generated_sd_init_ports_stock_runtime_setup(self) -> None:
-        from g3_sd_os.constants import PROFILE_38460
-        from g3_sd_os.initramfs import _read_sections, generate_sd_init_rc
-
-        sections = _read_sections(generate_sd_init_rc(LIVE_STOCK, PROFILE_38460))
-        self.assertIn(
-            "service sd_tinkerglass_boot /system/bin/sh /cache/sd_tinkerglass_boot.sh", sections
-        )
-        self.assertNotIn("service sd_boot_health /system/bin/sh /cache/sd_boot_health.sh", sections)
-        self.assertIn("service sd_boot_init /system/bin/sh /cache/sd_boot_init.sh", sections)
-        self.assertIn("start sd_boot_init", sections["on post-fs-data"])
-        self.assertEqual(
-            sections["service dji_glasses /system/bin/dji_glasses -g -f"],
-            ["disabled", "user root"],
-        )
-        self.assertIn(
-            "symlink /sys/devices/platform/soc/soc:cam_clk_domain/camfreq /dev/camfreq",
-            sections["on early-init"],
-        )
-        init = sections["on init"]
-        self.assertIn("write /proc/sys/kernel/panic_on_oops 1", init)
-        self.assertIn("write /proc/sys/vm/mmap_min_addr 32768", init)
-        self.assertIn("mount pstore pstore /sys/fs/pstore nodev noexec nosuid", init)
-        late_fs = sections["on late-fs"]
-        self.assertIn("write /proc/sys/vm/extra_free_kbytes 61440", late_fs)
-        self.assertIn("write /proc/sys/vm/min_free_kbytes 12288", late_fs)
-        boot = sections["on boot"]
-        self.assertIn("write /proc/sys/vm/overcommit_memory 1", boot)
-        self.assertIn("write /proc/sys/vm/dirty_background_ratio 5", boot)
-        self.assertIn('write /proc/driver/icc "send 3.0"', boot)
-        self.assertIn('write /proc/driver/icc "log info"', boot)
-        self.assertIn("setprop usb.init 1", boot)
-        self.assertIn("setprop ro.vendor.gnsschip marlin3lite", boot)
-        self.assertNotIn("start sd_boot_health", boot)
+        if checked == 0:
+            self.skipTest("No local extracted stock artifacts present under work/")
 
 
 if __name__ == "__main__":

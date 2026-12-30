@@ -7,7 +7,6 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
-import time
 
 from .constants import (
     KERNEL_IMAGE_SIZE,
@@ -25,13 +24,17 @@ from .fdt import normalized_fdt_sha256
 from .kallsyms import decode_kallsyms
 
 
+class AmbiguousAdbTargetError(RuntimeError):
+    """Raised when multiple online ADB devices match the requested product."""
+
+
 def adb_cmd(adb: str, serial: str | None = None, transport: str | int | None = None) -> list[str]:
     """Build the base adb command, preferring an explicit transport id.
 
     With multiple goggles attached under the same adb serial, `-t <transport>`
     selects exactly one device; `-s <serial>` is ambiguous in that case.
     """
-    if transport is not None:
+    if transport is not None and str(transport):
         return [adb, "-t", str(transport)]
     if serial:
         return [adb, "-s", serial]
@@ -44,9 +47,9 @@ def list_adb_devices(adb: str = "adb", timeout: int = 10) -> list[dict[str, str]
     if res.returncode != 0:
         raise RuntimeError(f"adb devices failed: {(res.stderr or res.stdout).strip()}")
     devices: list[dict[str, str]] = []
-    for raw in res.stdout.splitlines()[1:]:
+    for raw in res.stdout.splitlines():
         line = raw.strip()
-        if not line or line.startswith("*"):
+        if not line or line.startswith("*") or line.startswith("List of devices"):
             continue
         parts = line.split()
         if len(parts) < 2:
@@ -67,31 +70,15 @@ def find_target_transport(adb: str, product: str, timeout: int = 10) -> str | No
         if d.get("state") == "device" and d.get("product") == product
     ]
     if len(matches) > 1:
-        raise RuntimeError(f"Multiple online ADB devices match product {product!r}: {matches}")
+        raise AmbiguousAdbTargetError(
+            f"Multiple online ADB devices match product {product!r}: {matches}"
+        )
     if not matches:
         return None
     transport = matches[0].get("transport_id")
     if not transport:
         raise RuntimeError(f"ADB device {matches[0]} has no transport_id")
     return transport
-
-
-def wait_for_target_transport(
-    adb: str, product: str, timeout: float, poll: float = 0.25
-) -> str:
-    """Wait until exactly one authorized ADB device with `product` is online; return its transport id."""
-    deadline = time.monotonic() + timeout
-    last_error: str | None = None
-    while time.monotonic() < deadline:
-        try:
-            transport = find_target_transport(adb, product)
-            if transport is not None:
-                return transport
-        except Exception as exc:  # adb server may still be starting
-            last_error = str(exc)
-        time.sleep(poll)
-    detail = f" ({last_error})" if last_error else ""
-    raise TimeoutError(f"No authorized ADB device with product {product!r} appeared within {timeout:.0f}s{detail}")
 
 
 def adb_checked(base: list[str], *args: str, timeout: int = 30) -> bytes:

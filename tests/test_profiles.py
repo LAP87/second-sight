@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import stat
-import tempfile
+import subprocess
 import unittest
+from unittest.mock import patch
 
 from g3_sd_os.constants import (
     BUILD_PROFILES,
@@ -18,18 +18,25 @@ from g3_sd_os.constants import (
     profile_for_release,
     render_profile_script,
 )
-from g3_sd_os.extract import adb_cmd, find_target_transport, list_adb_devices
+from g3_sd_os.extract import (
+    AmbiguousAdbTargetError,
+    adb_cmd,
+    find_target_transport,
+    list_adb_devices,
+)
 
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "g3_sd_os" / "scripts"
 
 
-def _fake_adb(directory: Path, body: str) -> str:
-    path = directory / "fake-adb"
-    path.write_text("#!/bin/sh\n" + body, encoding="ascii")
-    path.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
-    return str(path)
+def _fake_adb_result(stdout: str, returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(
+        args=["adb", "devices", "-l"],
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+    )
 
 
 class ProfileTests(unittest.TestCase):
@@ -72,8 +79,6 @@ class ProfileTests(unittest.TestCase):
                 rendered = render_profile_script(name, profile).decode("ascii")
                 self.assertNotIn("@EXPECTED_", rendered)
                 self.assertIn(profile.build_incremental, rendered)
-                if profile is PROFILE_35808:
-                    self.assertNotIn("@EXPECTED_MIC_SHA256@", rendered)
                 if name in ("autoboot.sh", "natartos_run.sh"):
                     self.assertIn(profile.kernel_release, rendered)
                 if name == "stock_transition.sh":
@@ -87,7 +92,6 @@ class ProfileTests(unittest.TestCase):
         self.assertIn('.asciz ".g3-android-BUILD"', shutdown_asm)
         for profile in (PROFILE_35808, PROFILE_38460):
             self.assertEqual(len(profile.subtree_name.encode("ascii")), len(template))
-            self.assertEqual(len(profile.subtree_name) + 1, len(template) + 1)
 
 
 class AdbSelectionTests(unittest.TestCase):
@@ -95,37 +99,35 @@ class AdbSelectionTests(unittest.TestCase):
         self.assertEqual(adb_cmd("adb", None, 27), ["adb", "-t", "27"])
         self.assertEqual(adb_cmd("adb", "SERIAL", None), ["adb", "-s", "SERIAL"])
         self.assertEqual(adb_cmd("adb"), ["adb"])
+        self.assertEqual(adb_cmd("adb", None, ""), ["adb"])
+        self.assertEqual(adb_cmd("adb", "SERIAL", ""), ["adb", "-s", "SERIAL"])
         self.assertEqual(adb_cmd("adb", "SERIAL", 27), ["adb", "-t", "27"])
 
     def test_list_and_find_product_transport_with_colliding_serials(self) -> None:
-        body = (
-            "cat <<'EOF'\n"
+        stdout = (
+            "* daemon not running; starting now at tcp:5037\n"
+            "* daemon started successfully\n"
             "List of devices attached\n"
             "SAME device usb:3-1 product:e3t_zv300 model:N3 device:e3t_zv300 transport_id:7\n"
             "SAME device usb:3-2 product:e3t_zv902 model:G3 device:e3t_zv902 transport_id:9\n"
             "\n"
-            "EOF\n"
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            adb = _fake_adb(Path(tmp), body)
-            devices = list_adb_devices(adb)
+        with patch("g3_sd_os.extract.subprocess.run", return_value=_fake_adb_result(stdout)):
+            devices = list_adb_devices("adb")
             self.assertEqual(len(devices), 2)
-            self.assertEqual(find_target_transport(adb, "e3t_zv902"), "9")
-            self.assertEqual(find_target_transport(adb, "e3t_zv300"), "7")
-            self.assertIsNone(find_target_transport(adb, "e3t_unknown"))
+            self.assertEqual(find_target_transport("adb", "e3t_zv902"), "9")
+            self.assertEqual(find_target_transport("adb", "e3t_zv300"), "7")
+            self.assertIsNone(find_target_transport("adb", "e3t_unknown"))
 
     def test_find_target_transport_rejects_ambiguous_target(self) -> None:
-        body = (
-            "cat <<'EOF'\n"
+        stdout = (
             "List of devices attached\n"
             "A device product:e3t_zv902 transport_id:1\n"
             "B device product:e3t_zv902 transport_id:2\n"
-            "EOF\n"
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            adb = _fake_adb(Path(tmp), body)
-            with self.assertRaises(RuntimeError):
-                find_target_transport(adb, "e3t_zv902")
+        with patch("g3_sd_os.extract.subprocess.run", return_value=_fake_adb_result(stdout)):
+            with self.assertRaises(AmbiguousAdbTargetError):
+                find_target_transport("adb", "e3t_zv902")
 
 
 if __name__ == "__main__":
